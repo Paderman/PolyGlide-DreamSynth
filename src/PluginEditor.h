@@ -23,6 +23,7 @@ public:
     void loadPresetFile(const std::string& path);
     void showPresetMenu();
     void stepPreset(int direction);
+    VSTGUI::CMessageResult notify(VSTGUI::CBaseObject* sender, const char* message) SMTG_OVERRIDE;
 
 private:
     void addSectionBox(VSTGUI::CFrame* frame, VSTGUI::CCoord x, VSTGUI::CCoord y, VSTGUI::CCoord w, VSTGUI::CCoord h, const char* title);
@@ -32,10 +33,14 @@ private:
     void addDropdownSlot(VSTGUI::CFrame* frame, VSTGUI::CCoord x, VSTGUI::CCoord y, VSTGUI::CCoord w, Steinberg::Vst::ParamID tag, const char* label);
     void syncValueBox(Steinberg::Vst::ParamID tag, float norm);
     void setReadmeVisible(bool show);
+    void recognisePreset();
+    void updatePresetName();
 
     std::vector<VSTGUI::CControl*> controls;
     std::map<Steinberg::Vst::ParamID, VSTGUI::CTextEdit*> valueBoxes;
     VectorToggle* loadPresetBtn = nullptr;
+    VectorToggle* loadWaveBtn[2] = {};
+    std::string shownPreset;
     VectorToggle* readmeBtn = nullptr;
     VectorToggle* readmeCloseBtn = nullptr;
     VSTGUI::CViewContainer* readmeOverlay = nullptr;

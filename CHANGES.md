@@ -10,12 +10,18 @@ original keep working.
 - Preset menu, sorted by kind of sound, with two arrows to step through. Before, every preset had to be
   opened with a file dialog.
 - The 49 presets are inside the plugin. Presets you save appear in the menu under "My presets".
+- "LOAD FILE" reads WAV, AIFF, FLAC, OGG and MP3. Short files are taken as a single cycle, as before. From a
+  longer recording the plugin cuts out one cycle of the note; before, the whole recording was squeezed into
+  one cycle, which only gave noise. Recordings of single notes work best.
+- The name of the preset and of loaded waveforms is kept in the project, and a `*` shows that a knob was changed.
 
 **Fixed**
 
+- The three filter frequencies told the DAW wrong default values (37 Hz instead of 1800 Hz for filter 1).
 - A new instance showed every knob at zero, and a project saved without touching the knobs was silent when
   it was opened again. The plugin now begins with its intended start values.
-- Windows: presets and WAV files in folders with umlauts or other special characters.
+- Linux: file dialogs only show files of the right kind.
+- Windows: presets and audio files in folders with umlauts or other special characters.
 
 **Known**
 

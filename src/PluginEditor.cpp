@@ -399,7 +399,6 @@ private:
         newFrame->setBackgroundColor(CColor(11, 19, 43, 255));
 
         auto *pgCtrl = dynamic_cast<PluginController *>(controller.get());
-        std::string presetTitle = pgCtrl ? pgCtrl->currentPresetName : "LOAD PRESET";
 
         CRect headerRect(12, 8, 566, 42);
         auto *headerLabel = new CTextLabel(headerRect, "POLYGLIDE - DREAMSYNTH   |   POLYPHONIC CHORD GLIDE & 3-FILTER ENGINE");
@@ -416,14 +415,13 @@ private:
         loadPresetBtn = new VectorToggle(CRect(718, 11, 862, 39), this, kLoadPresetTag, "PRESETS", true);
         newFrame->addView(saveBtn);
         newFrame->addView(loadPresetBtn);
-        if (presetTitle != "LOAD PRESET") {
-        loadPresetBtn->setLabel(readablePresetName(presetTitle), true);
-        }
+        shownPreset.clear();
 
 
         // ROW 1: OSC 1 | OSC 2 | AUX (RING & NOISE) | PITCH ENV & LFO
         addSectionBox(newFrame, 12, 52, 235, 165, "OSCILLATOR 1");
-        auto *loadW1 = new VectorToggle(CRect(124, 57, 180, 75), this, kLoadWave1Tag, "LOAD WAV", true);
+        auto *loadW1 = new VectorToggle(CRect(124, 57, 180, 75), this, kLoadWave1Tag, "LOAD FILE", true);
+        loadWaveBtn[0] = loadW1;
         newFrame->addView(loadW1);
         addPowerToggle(newFrame, 185, 57, kOsc1OnId, "ON");
         addDropdownSlot(newFrame, 20, 82, 218, kOsc1WaveId, "WAVEFORM");
@@ -442,7 +440,8 @@ private:
         addRotaryKnob(newFrame, 180, 124, kOsc1AipsId, "AIPS");
 
         addSectionBox(newFrame, 257, 52, 235, 165, "OSCILLATOR 2");
-        auto *loadW2 = new VectorToggle(CRect(369, 57, 425, 75), this, kLoadWave2Tag, "LOAD WAV", true);
+        auto *loadW2 = new VectorToggle(CRect(369, 57, 425, 75), this, kLoadWave2Tag, "LOAD FILE", true);
+        loadWaveBtn[1] = loadW2;
         newFrame->addView(loadW2);
         addPowerToggle(newFrame, 430, 57, kOsc2OnId, "ON");
         addDropdownSlot(newFrame, 265, 82, 218, kOsc2WaveId, "WAVEFORM");
@@ -551,7 +550,7 @@ private:
             "Designed specifically with ambient production, slow-moving chord progressions, and MuLab 10 workflows in mind, it strips away menu-diving clutter in favor of immediate sonic sculpting.\n\n"
             "KEY FEATURES\n"
             "• 8-Voice Polyphonic Glide Engine: Per-voice portamento (Glide MS) with smooth trajectory control for natural string and vocal-like phrasing.\n\n"
-            "• Dual Oscillators: OSC 1 & OSC 2 with custom WAV loading, fine detune, volume, and AIPS shaping."; 
+            "• Dual Oscillators: OSC 1 & OSC 2 with your own waveforms and recordings (WAV, AIFF, FLAC, OGG, MP3), fine detune, volume, and AIPS shaping."; 
 
         const char *rightColText =
             "• Ring & Noise Aux: Built-in ring modulation and noise generator for gritty harmonics and atmospheric air.\n\n"
@@ -559,7 +558,7 @@ private:
             "• Pitch & Amp Modulation: Pitch Envelope & LFO paired with a long-tail Amplitude ADSR for slow ambient swells.\n\n"
             "• Master, Delay & Drive: Polyphonic chord glide toggle, stereo master output, delay, and distortion drive.\n\n"
             "• DAW Integration: Native 64-bit VST3 built for MuLab 10 with full host automation and Save/Load Preset support.\n\n"
-            "• Preset Format (.pgpreset): Compact binary patch file storing raw 32-bit float parameter states for instant recall via SAVE / LOAD PRESET (binary format—do not edit in a text editor).";
+            "• Preset Format (.pgpreset): Compact binary patch file storing raw 32-bit float parameter states for instant recall via SAVE PRESET and the preset menu (binary format—do not edit in a text editor).";
 
         auto *leftBody = new CMultiLineTextLabel(CRect(16, 52, 384, 468));
         leftBody->setLineLayout(CMultiLineTextLabel::LineLayout::wrap);
@@ -599,6 +598,7 @@ private:
             ctrl->setValueNormalized(norm);
             syncValueBox(tag, norm);
         }
+        updatePresetName();
         return true;
     }
 
@@ -607,6 +607,7 @@ private:
         controls.clear();
         valueBoxes.clear();
         loadPresetBtn = nullptr;
+        loadWaveBtn[0] = loadWaveBtn[1] = nullptr;
         readmeBtn = nullptr;
         readmeCloseBtn = nullptr;
         readmeOverlay = nullptr;
@@ -664,7 +665,7 @@ private:
             auto selector = owned(CNewFileSelector::create(frame, CNewFileSelector::kSelectFile));
             if (selector)
             {
-                selector->setTitle(oscIdx == 0 ? "Select Osc 1 Waveform (.wav)" : "Select Osc 2 Waveform (.wav)");
+                selector->setTitle(oscIdx == 0 ? "Select Osc 1 Waveform or Recording" : "Select Osc 2 Waveform or Recording");
                 static std::string lastWaveDir;
                 if (!lastWaveDir.empty() && std::filesystem::exists(fromUtf8(lastWaveDir)))
                 {
@@ -676,13 +677,19 @@ private:
                     if (std::filesystem::exists(musicDir))
                         selector->setInitialDirectory(musicDir.u8string().c_str());
                 }
-                selector->addFileExtension(CFileExtension("WAV Waveform", "wav"));
+                static const char *const types[][2] = {{"WAV", "wav"}, {"FLAC", "flac"}, {"AIFF", "aif"}, {"AIFF", "aiff"}, {"OGG Vorbis", "ogg"}, {"MP3", "mp3"}};
+                for (auto &type : types)
+                    selector->addFileExtension(CFileExtension(type[0], type[1]));
                 if (selector->runModal())
                 {
                     UTF8StringPtr path = selector->getSelectedFile(0);
                     auto *pgCtrl = dynamic_cast<PluginController *>(controller.get());
-                    if (path && pgCtrl && pgCtrl->loadWavetableFromFile(oscIdx, path))
+                    const bool loaded = path && pgCtrl && pgCtrl->loadWavetableFromFile(oscIdx, path);
+                    if (path && loadWaveBtn[oscIdx])
+                        loadWaveBtn[oscIdx]->setLabel(loaded ? "LOAD FILE" : "NO SOUND", !loaded);
+                    if (loaded)
                     {
+                        pgCtrl->presetValues[(oscIdx == 0) ? kOsc1WaveId : kOsc2WaveId] = -1;      // not the wave of the preset any more
                         Steinberg::Vst::ParamID waveParam = (oscIdx == 0) ? kOsc1WaveId : kOsc2WaveId;
                         controller->beginEdit(waveParam);
                         controller->setParamNormalized(waveParam, 1.0);
@@ -832,14 +839,8 @@ private:
                                     out.write(nameBuf, 32);
                                 }
                             }
-                            size_t slash = finalPath.find_last_of("\\/");
-                            std::string base = (slash != std::string::npos) ? finalPath.substr(slash + 1) : finalPath;
-                            size_t dot = base.find_last_of('.');
-                            if (dot != std::string::npos)
-                                base = base.substr(0, dot);
-                            pgCtrl->currentPresetName = base;
-                            if (loadPresetBtn)
-                                loadPresetBtn->setLabel(readablePresetName(base), true);
+                            pgCtrl->rememberPreset(fromUtf8(finalPath).stem().u8string());
+                            updatePresetName();
                         }
                     }
                 }
@@ -922,19 +923,59 @@ void PolyGlideEditor::loadPresetFile(const std::string &path)
                             }
                         }
                     }
-                    std::string fullPath = path;
-                    size_t slash = fullPath.find_last_of("\\/");
-                    std::string base = (slash != std::string::npos) ? fullPath.substr(slash + 1) : fullPath;
-                    size_t dot = base.find_last_of('.');
-                    if (dot != std::string::npos)
-                        base = base.substr(0, dot);
-                    pgCtrl->currentPresetName = base;
-                    if (loadPresetBtn)
-                        loadPresetBtn->setLabel(readablePresetName(base), true);
+                    pgCtrl->rememberPreset(fromUtf8(path).stem().u8string());
+                    updatePresetName();
                 }
             }
         }
     }
+}
+
+// After opening a project from an older version, which did not store the name: is it one of the presets?
+void PolyGlideEditor::recognisePreset()
+{
+    auto *pgCtrl = dynamic_cast<PluginController *>(controller.get());
+    if (!pgCtrl)
+        return;
+    pgCtrl->presetValues = pgCtrl->startValues;
+    if (!pgCtrl->isPresetChanged())
+    {
+        pgCtrl->rememberPreset("");
+        return;
+    }
+    for (auto &file : presetFiles())
+    {
+        std::ifstream in(file, std::ios::binary);
+        if (in.read(reinterpret_cast<char *>(pgCtrl->presetValues.data()), sizeof(pgCtrl->presetValues)) && !pgCtrl->isPresetChanged())
+        {
+            pgCtrl->rememberPreset(file.stem().u8string());
+            return;
+        }
+    }
+    pgCtrl->rememberPreset("Own settings");
+}
+
+void PolyGlideEditor::updatePresetName()
+{
+    auto *pgCtrl = dynamic_cast<PluginController *>(controller.get());
+    if (!pgCtrl || !loadPresetBtn)
+        return;
+    if (pgCtrl->presetUnknown)
+        recognisePreset();
+    const bool isPreset = !pgCtrl->currentPresetName.empty();
+    const auto name = (isPreset ? readablePresetName(pgCtrl->currentPresetName) : std::string("Start sound")) + (pgCtrl->isPresetChanged() ? " *" : "");
+    if (name == shownPreset)
+        return;
+    shownPreset = name;
+    loadPresetBtn->setLabel(name, isPreset);
+}
+
+// Called regularly while the window is open. The knobs can also be moved by the host.
+CMessageResult PolyGlideEditor::notify(CBaseObject *sender, const char *message)
+{
+    if (message == CVSTGUITimer::kMsgTimer)
+        updatePresetName();
+    return VSTGUIEditor::notify(sender, message);
 }
 
 void PolyGlideEditor::showPresetMenu()

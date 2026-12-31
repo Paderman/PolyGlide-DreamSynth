@@ -1,8 +1,8 @@
 # PolyGlide-DreamSynth for Linux and Windows
 
 A fork of [PolyGlide-DreamSynth](https://github.com/Magenta-6/PolyGlide-DreamSynth) by Magenta-6, a free VST3
-synthesizer with polyphonic chord glide. New here: a Linux version, a preset menu with arrows, and all presets
-inside the plugin. [What has changed](CHANGES.md)
+synthesizer with polyphonic chord glide. New here: a Linux version, a preset menu with arrows, all presets
+inside the plugin, and waveforms from WAV, AIFF, FLAC, OGG and MP3 files. [What has changed](CHANGES.md)
 
 ![The window with the preset menu](Images/preset-menu.png)
 
@@ -32,14 +32,14 @@ Building it yourself: see the first lines of [build.sh](build.sh).
 
 Traditional portamento is almost always locked to monophonic leads, forcing chords to jump abruptly from one voicing to the next. **PolyGlide-DreamSynth** brings fluid, liquid pitch-gliding to full polyphony—allowing individual voices in a chord or drone arrangement to drift and resolve organically into new harmonies.
 
-Designed specifically with ambient production, slow-moving chord progressions, and MuLab 10 workflows in mind, it pairs dual custom-WAV-capable oscillators with a flexible 3-filter serial/parallel routing matrix, deep envelope/LFO modulation, and an integrated `README` reference right in the plugin header.
+Designed specifically with ambient production, slow-moving chord progressions, and MuLab 10 workflows in mind, it pairs dual oscillators that load your own waveforms with a flexible 3-filter serial/parallel routing matrix, deep envelope/LFO modulation, and an integrated `README` reference right in the plugin header.
 
 ![Description](Images/PolyGlide-DreamSynth_GUi-01.jpg)
 
 ## Architecture & Key Features
 
 * **Dual Oscillator Engine (`OSC 1` & `OSC 2`)**
-  * Independent enable toggles (`ON`), waveform dropdowns, **`LOAD WAV`** custom waveform loading, `VOL`, `FINE` tuning (`ct`), and `AIPS` shaping.
+  * Independent enable toggles (`ON`), waveform dropdowns, **`LOAD FILE`** custom waveform loading, `VOL`, `FINE` tuning (`ct`), and `AIPS` shaping.
 * **Ring & Noise Aux**
   * Independent `RING` modulation and `NOISE` generator toggles with dedicated `LEVEL` controls for gritty harmonics and atmospheric air.
 * **Pitch Env & LFO**
@@ -70,7 +70,7 @@ The original was built with C++17 against the Steinberg VST3 SDK (`SMTG_AddVST3L
 
 ## License
 This project is licensed under the GNU Affero General Public License v3.0 - see the [LICENSE](LICENSE) file for details.
-Parts by others: see [licenses](licenses).
+Parts by others: see [licenses](licenses) and [third_party](third_party/README.md).
 
 ## Attribution
 PolyGlide-DreamSynth is made available at no cost. Please credit Magenta6/Google Lyria 3.5 

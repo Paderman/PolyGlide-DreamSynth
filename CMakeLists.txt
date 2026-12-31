@@ -18,6 +18,7 @@ smtg_add_vst3plugin(PolyGlide-DreamSynth
     src/PluginProcessor.cpp src/PluginProcessor.h
     src/PluginController.cpp src/PluginController.h
     src/PluginEditor.cpp src/PluginEditor.h
+    src/AudioFile.cpp src/AudioFile.h
     src/version.h
     ${VST3_SDK_DIR}/public.sdk/source/vst/vstguieditor.cpp)
 target_link_libraries(PolyGlide-DreamSynth PRIVATE sdk vstgui_support)

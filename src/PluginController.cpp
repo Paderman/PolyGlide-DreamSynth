@@ -1,5 +1,6 @@
 #include "PluginController.h"
 #include "PluginEditor.h"
+#include "AudioFile.h"
 #include "pluginterfaces/base/ibstream.h"
 #include "pluginterfaces/base/ustring.h"
 #include "public.sdk/source/vst/vstparameters.h"
@@ -7,8 +8,6 @@
 #include <cmath>
 #include <cstdio>
 #include <cstring>
-#include <filesystem>
-#include <fstream>
 
 namespace PolyGlide {
 
@@ -103,6 +102,8 @@ Steinberg::tresult PLUGIN_API PluginController::initialize(Steinberg::FUnknown* 
     parameters.addParameter(new Steinberg::Vst::RangeParameter(STR16("Dist Drive"), kDistDriveId, STR16(""), 0.0, 1.0, 0.25));
     parameters.addParameter(new Steinberg::Vst::RangeParameter(STR16("FX Delay"), kFxDelayId, STR16(""), 0.0, 1.0, 0.25));
 
+    for (int i = 0; i < kNumParams; ++i)
+        startValues[static_cast<size_t>(i)] = static_cast<float>(getParamNormalized(static_cast<Steinberg::Vst::ParamID>(i)));
     return Steinberg::kResultOk;
 }
 
@@ -135,75 +136,9 @@ Steinberg::tresult PLUGIN_API PluginController::getParamStringByValue(Steinberg:
 }
 bool PluginController::loadWavetableFromFile(int oscIndex, const std::string& filePath) {
     if (oscIndex < 0 || oscIndex > 1) return false;
-    std::ifstream file(std::filesystem::u8path(filePath), std::ios::binary);
-    if (!file.is_open()) return false;
-
-    char riff[4];
-    file.read(riff, 4);
-    if (std::strncmp(riff, "RIFF", 4) != 0) return false;
-    file.seekg(4, std::ios::cur);
-    char wave[4];
-    file.read(wave, 4);
-    if (std::strncmp(wave, "WAVE", 4) != 0) return false;
-
-    uint16_t audioFormat = 1, numChannels = 1, bitsPerSample = 16;
-    std::vector<float> rawSamples;
-
-    while (file.good() && !file.eof()) {
-        char chunkId[4] = {};
-        uint32_t chunkSize = 0;
-        file.read(chunkId, 4);
-        if (!file.read(reinterpret_cast<char*>(&chunkSize), 4)) break;
-
-        if (std::strncmp(chunkId, "fmt ", 4) == 0) {
-            uint32_t sampleRate = 0, byteRate = 0;
-            uint16_t blockAlign = 0;
-            file.read(reinterpret_cast<char*>(&audioFormat), 2);
-            file.read(reinterpret_cast<char*>(&numChannels), 2);
-            file.read(reinterpret_cast<char*>(&sampleRate), 4);
-            file.read(reinterpret_cast<char*>(&byteRate), 4);
-            file.read(reinterpret_cast<char*>(&blockAlign), 2);
-            file.read(reinterpret_cast<char*>(&bitsPerSample), 2);
-            if (chunkSize > 16) file.seekg(chunkSize - 16, std::ios::cur);
-        } else if (std::strncmp(chunkId, "data", 4) == 0) {
-            size_t bytesPerSample = bitsPerSample / 8;
-            if (bytesPerSample == 0 || numChannels == 0) break;
-            size_t totalFrames = chunkSize / (bytesPerSample * numChannels);
-            rawSamples.reserve(totalFrames);
-
-            for (size_t i = 0; i < totalFrames; ++i) {
-                float sampleVal = 0.0f;
-                for (uint16_t ch = 0; ch < numChannels; ++ch) {
-                    float chVal = 0.0f;
-                    if (audioFormat == 3 && bitsPerSample == 32) {
-                        file.read(reinterpret_cast<char*>(&chVal), 4);
-                    } else if (bitsPerSample == 16) {
-                        int16_t s16 = 0;
-                        file.read(reinterpret_cast<char*>(&s16), 2);
-                        chVal = s16 / 32768.0f;
-                    } else if (bitsPerSample == 24) {
-                        uint8_t b[3] = {};
-                        file.read(reinterpret_cast<char*>(b), 3);
-                        int32_t s24 = (b[0] << 8) | (b[1] << 16) | (static_cast<int8_t>(b[2]) << 24);
-                        chVal = s24 / 2147483648.0f;
-                    } else if (bitsPerSample == 32) {
-                        int32_t s32 = 0;
-                        file.read(reinterpret_cast<char*>(&s32), 4);
-                        chVal = s32 / 2147483648.0f;
-                    } else {
-                        uint8_t u8 = 128;
-                        file.read(reinterpret_cast<char*>(&u8), 1);
-                        chVal = (u8 - 128) / 128.0f;
-                    }
-                    if (ch == 0) sampleVal = chVal;
-                }
-                rawSamples.push_back(sampleVal);
-            }
-            break;
-        } else {
-            file.seekg(chunkSize, std::ios::cur);
-        }
-    }
+    double sampleRate = 0;
+    std::vector<float> rawSamples = readAudioFile(filePath, sampleRate);
+    rawSamples = singleCycle(std::move(rawSamples), sampleRate);
 
     if (rawSamples.size() < 8) return false;
 
@@ -250,6 +185,7 @@ Steinberg::tresult PLUGIN_API PluginController::setComponentState(Steinberg::IBS
         for (int i = 0; i < kNumParams; ++i) {
             setParamNormalized(static_cast<Steinberg::Vst::ParamID>(i), savedNormValues[i]);
         }
+        presetUnknown = true;
         uint8_t flags[2] = {};
         if (state->read(flags, 2, &numBytesRead) == Steinberg::kResultOk && numBytesRead == 2) {
             for (int osc = 0; osc < 2; ++osc) {
@@ -263,6 +199,62 @@ Steinberg::tresult PLUGIN_API PluginController::setComponentState(Steinberg::IBS
         }
     }
     return Steinberg::kResultOk;
+}
+
+// The host keeps this beside the sound itself. The original ignores it, so projects can still be opened there.
+static const char kNamesMark[4] = {'P', 'G', 'N', '1'};
+
+Steinberg::tresult PLUGIN_API PluginController::getState(Steinberg::IBStream* state) {
+    if (!state) return Steinberg::kResultFalse;
+    Steinberg::int32 done = 0;
+    auto write = [&](const void* data, size_t size) { state->write(const_cast<void*>(data), static_cast<Steinberg::int32>(size), &done); };
+    write(kNamesMark, sizeof(kNamesMark));
+    write(presetValues.data(), sizeof(presetValues));
+    for (const auto* name : {&currentPresetName, &customWaveName[0], &customWaveName[1]}) {
+        const auto length = static_cast<uint16_t>(std::min<size_t>(name->size(), 500));
+        write(&length, sizeof(length));
+        if (length > 0) write(name->data(), length);
+    }
+    return Steinberg::kResultOk;
+}
+
+Steinberg::tresult PLUGIN_API PluginController::setState(Steinberg::IBStream* state) {
+    if (!state) return Steinberg::kResultFalse;
+    auto read = [&](void* data, size_t size) {
+        Steinberg::int32 done = 0;
+        return state->read(data, static_cast<Steinberg::int32>(size), &done) == Steinberg::kResultOk && done == static_cast<Steinberg::int32>(size);
+    };
+    char mark[4] = {};
+    std::array<float, kNumParams> values{};
+    std::string names[3];
+    if (!read(mark, sizeof(mark)) || std::memcmp(mark, kNamesMark, sizeof(mark)) != 0 || !read(values.data(), sizeof(values)))
+        return Steinberg::kResultOk;
+    for (auto& name : names) {
+        uint16_t length = 0;
+        if (!read(&length, sizeof(length)) || length > 500) return Steinberg::kResultOk;
+        name.resize(length);
+        if (length > 0 && !read(&name[0], length)) return Steinberg::kResultOk;
+    }
+    presetValues = values;
+    currentPresetName = names[0];
+    presetUnknown = names[0].empty();
+    for (int osc = 0; osc < 2; ++osc)
+        if (hasCustomWave[osc] && !names[osc + 1].empty()) customWaveName[osc] = names[osc + 1];
+    return Steinberg::kResultOk;
+}
+
+void PluginController::rememberPreset(const std::string& name) {
+    currentPresetName = name;
+    presetUnknown = false;
+    for (int i = 0; i < kNumParams; ++i)
+        presetValues[static_cast<size_t>(i)] = static_cast<float>(getParamNormalized(static_cast<Steinberg::Vst::ParamID>(i)));
+}
+
+bool PluginController::isPresetChanged() {
+    for (int i = 0; i < kNumParams; ++i)
+        if (std::abs(presetValues[static_cast<size_t>(i)] - static_cast<float>(getParamNormalized(static_cast<Steinberg::Vst::ParamID>(i)))) > 0.001f)
+            return true;
+    return false;
 }
 
 Steinberg::IPlugView* PLUGIN_API PluginController::createView(Steinberg::FIDString name) {

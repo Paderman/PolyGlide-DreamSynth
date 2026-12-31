@@ -91,7 +91,10 @@ enum ParamIDs : Steinberg::Vst::ParamID {
 class LogFreqParameter : public Steinberg::Vst::RangeParameter {
 public:
     LogFreqParameter(const Steinberg::Vst::TChar* title, Steinberg::Vst::ParamID tag, double defaultPlain)
-        : RangeParameter(title, tag, STR16("Hz"), 20.0, 20000.0, defaultPlain) {}
+        : RangeParameter(title, tag, STR16("Hz"), 20.0, 20000.0, defaultPlain) {
+        info.defaultNormalizedValue = LogFreqParameter::toNormalized(defaultPlain);      // the base class has counted linearly
+        setNormalized(info.defaultNormalizedValue);
+    }
 
     Steinberg::Vst::ParamValue toPlain(Steinberg::Vst::ParamValue norm) const SMTG_OVERRIDE {
         return 20.0 * std::pow(1000.0, std::max(0.0, std::min(1.0, norm)));
@@ -108,6 +111,8 @@ public:
     static Steinberg::FUnknown* createInstance(void*) { return (Steinberg::Vst::IEditController*)new PluginController(); }
     Steinberg::tresult PLUGIN_API initialize(Steinberg::FUnknown* context) SMTG_OVERRIDE;
     Steinberg::tresult PLUGIN_API setComponentState(Steinberg::IBStream* state) SMTG_OVERRIDE;
+    Steinberg::tresult PLUGIN_API getState(Steinberg::IBStream* state) SMTG_OVERRIDE;
+    Steinberg::tresult PLUGIN_API setState(Steinberg::IBStream* state) SMTG_OVERRIDE;
     Steinberg::tresult PLUGIN_API getParamStringByValue(Steinberg::Vst::ParamID tag, Steinberg::Vst::ParamValue valueNormalized, Steinberg::Vst::String128 string) SMTG_OVERRIDE;
     Steinberg::IPlugView* PLUGIN_API createView(Steinberg::FIDString name) SMTG_OVERRIDE;
 
@@ -117,7 +122,13 @@ public:
     bool hasCustomWave[2] = { false, false };
     std::string customWaveName[2] = { "", "" };
     std::array<float, kWavetableSize> customWaveData[2]{};
-    std::string currentPresetName = "LOAD PRESET";
+
+    void rememberPreset(const std::string& name);      // the knobs stand as in this preset now
+    bool isPresetChanged();
+    std::string currentPresetName;                     // empty: the sound a new instance begins with
+    std::array<float, kNumParams> presetValues{};
+    std::array<float, kNumParams> startValues{};
+    bool presetUnknown = true;                         // the window has to find out which preset it is
 };
 
 } // namespace PolyGlide

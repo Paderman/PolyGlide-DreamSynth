@@ -15,7 +15,7 @@ Designed specifically with ambient production, slow-moving chord progressions, a
 ## Architecture & Key Features
 
 * **Dual Oscillator Engine (`OSC 1` & `OSC 2`)**
-  * Independent enable toggles (`ON`), waveform dropdowns, **`LOAD WAV`** custom waveform loading, `VOL`, `FINE` tuning (`ct`), and `AIPS` shaping.
+  * Independent enable toggles (`ON`), waveform dropdowns, **`LOAD FILE`** custom waveform loading, `VOL`, `FINE` tuning (`ct`), and `AIPS` shaping.
 * **Ring & Noise Aux**
   * Independent `RING` modulation and `NOISE` generator toggles with dedicated `LEVEL` controls for gritty harmonics and atmospheric air.
 * **Pitch Env & LFO**

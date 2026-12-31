@@ -26,6 +26,84 @@ index 0c63c1c..1b6c5c7 100644
      set(VSTGUI_TOOLS OFF)
  
      add_subdirectory(${vstgui_SOURCE_DIR} ${CMAKE_CURRENT_BINARY_DIR}/VSTGUI.build)
+diff --git a/vstgui4/vstgui/lib/platform/linux/x11fileselector.cpp b/vstgui4/vstgui/lib/platform/linux/x11fileselector.cpp
+index f727b81..7745edf 100644
+--- a/vstgui4/vstgui/lib/platform/linux/x11fileselector.cpp
++++ b/vstgui4/vstgui/lib/platform/linux/x11fileselector.cpp
+@@ -12,6 +12,9 @@
+ #include <memory>
+ #include <cerrno>
+ #include <cassert>
++#include <cctype>
++#include <cstdlib>
++#include <cstring>
+ extern "C" { extern char **environ; }
+ 
+ //------------------------------------------------------------------------
+@@ -97,6 +100,37 @@ private:
+ 			exDialogType = ExDialogType::kdialog;
+ 	}
+ 
++	// "*.wav *.WAV *.flac *.FLAC", empty if every file is allowed
++	static std::string filePatterns (const PlatformFileSelectorConfig& config)
++	{
++		std::string result;
++		for (const auto& extension : config.extensions)
++		{
++			auto ext = extension.extension.getString ();
++			if (ext.empty ())
++				return {};
++			auto upper = ext;
++			for (auto& c : upper)
++				c = static_cast<char> (toupper (static_cast<unsigned char> (c)));
++			result += (result.empty () ? "*." : " *.") + ext + " *." + upper;
++		}
++		return result;
++	}
++
++	static std::string filterName (const PlatformFileSelectorConfig& config)
++	{
++		std::string result;
++		std::string last;
++		for (const auto& extension : config.extensions)
++		{
++			if (extension.description.getString () == last)
++				continue;
++			last = extension.description.getString ();
++			result += (result.empty () ? "" : ", ") + last;
++		}
++		return result;
++	}
++
+ 	bool runKDialog (const PlatformFileSelectorConfig& config)
+ 	{
+ 		std::vector<std::string> args;
+@@ -118,8 +152,13 @@ private:
+ 			args.push_back ("--title");
+ 			args.push_back (config.title.getString ());
+ 		}
++		const auto patterns = filePatterns (config);
+ 		if (!config.initialPath.empty ())
+ 			args.push_back (config.initialPath.getString ());
++		else if (!patterns.empty ())
++			args.push_back (getenv ("HOME") ? getenv ("HOME") : ".");      // the filter comes after the folder
++		if (!patterns.empty () && style != PlatformFileSelectorStyle::SelectDirectory)
++			args.push_back (filterName (config) + " (" + patterns + ")");
+ 		if (startProcess (convertToArgv (args).data ()))
+ 		{
+ 			return true;
+@@ -143,7 +182,10 @@ private:
+ 		if (!config.title.empty ())
+ 			args.push_back ("--title=" + config.title.getString ());
+ 		if (!config.initialPath.empty ())
+-			args.push_back ("--filename=" + config.initialPath.getString ());
++			args.push_back ("--filename=" + config.initialPath.getString () + "/");
++		const auto patterns = filePatterns (config);
++		if (!patterns.empty () && style != PlatformFileSelectorStyle::SelectDirectory)
++			args.push_back ("--file-filter=" + filterName (config) + " | " + patterns);
+ 		if (startProcess (convertToArgv (args).data ()))
+ 		{
+ 			return true;
 diff --git a/vstgui4/vstgui/lib/platform/linux/x11frame.cpp b/vstgui4/vstgui/lib/platform/linux/x11frame.cpp
 index 78b1111..357efaa 100644
 --- a/vstgui4/vstgui/lib/platform/linux/x11frame.cpp
