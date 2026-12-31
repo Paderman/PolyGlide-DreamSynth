@@ -1017,20 +1017,30 @@ void PolyGlideEditor::showPresetMenu()
         return;
     auto menu = makeOwned<COptionMenu>();
     SharedPointer<COptionMenu> groups[std::size(presetGroups)];
+    size_t currentGroup = std::size(presetGroups);
     for (auto &file : presetFiles())
     {
         const auto name = file.stem().u8string();
-        auto &group = groups[presetGroup(name)];
+        const auto groupIndex = static_cast<size_t>(presetGroup(name));
+        auto &group = groups[groupIndex];
         if (!group)
             group = makeOwned<COptionMenu>();
         auto *item = new CCommandMenuItem(CCommandMenuItem::Desc(menuText(readablePresetName(name)).c_str()));
         item->setActions([this, path = file.u8string()](CCommandMenuItem *) { loadPresetFile(path); });
-        item->setChecked(name == pgCtrl->currentPresetName);
+        if (name == pgCtrl->currentPresetName)
+        {
+            item->setChecked(true);
+            currentGroup = groupIndex;
+        }
         group->addEntry(item);
     }
     for (size_t g = 0; g < std::size(presetGroups); ++g)
         if (groups[g])
-            menu->addEntry(groups[g], menuText(presetGroups[g]).c_str());
+        {
+            // The tick on the first level shows where the current preset is
+            if (auto *entry = menu->addEntry(groups[g], menuText(presetGroups[g]).c_str()))
+                entry->setChecked(g == currentGroup);
+        }
     if (menu->getNbEntries() > 0)
         menu->addSeparator();
     auto *open = new CCommandMenuItem(CCommandMenuItem::Desc("Open file..."));
