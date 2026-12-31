@@ -11,6 +11,7 @@ set(SMTG_ENABLE_VST3_HOSTING_EXAMPLES OFF CACHE BOOL "Also build editorhost, a s
 set(SMTG_CREATE_PLUGIN_LINK OFF CACHE BOOL "" FORCE)
 set(SMTG_RUN_VST_VALIDATOR OFF CACHE BOOL "" FORCE)
 set(SMTG_USE_STATIC_CRT ON CACHE BOOL "" FORCE)      # Windows: no Visual C++ package needed
+set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")      # the same for the plugin itself
 add_subdirectory(${VST3_SDK_DIR} vst3sdk)
 
 smtg_add_vst3plugin(PolyGlide-DreamSynth
