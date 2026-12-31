@@ -1016,6 +1016,7 @@ void PolyGlideEditor::showPresetMenu()
     if (!frame || !pgCtrl || !loadPresetBtn)
         return;
     auto menu = makeOwned<COptionMenu>();
+    menu->setStyle(COptionMenu::kMultipleCheckStyle);      // otherwise Windows shows no ticks
     SharedPointer<COptionMenu> groups[std::size(presetGroups)];
     size_t currentGroup = std::size(presetGroups);
     for (auto &file : presetFiles())
@@ -1024,7 +1025,10 @@ void PolyGlideEditor::showPresetMenu()
         const auto groupIndex = static_cast<size_t>(presetGroup(name));
         auto &group = groups[groupIndex];
         if (!group)
+        {
             group = makeOwned<COptionMenu>();
+            group->setStyle(COptionMenu::kMultipleCheckStyle);
+        }
         auto *item = new CCommandMenuItem(CCommandMenuItem::Desc(menuText(readablePresetName(name)).c_str()));
         item->setActions([this, path = file.u8string()](CCommandMenuItem *) { loadPresetFile(path); });
         if (name == pgCtrl->currentPresetName)

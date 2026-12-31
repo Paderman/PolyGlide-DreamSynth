@@ -46,8 +46,8 @@ Picture '4-file-dialog'
 [System.Windows.Forms.SendKeys]::SendWait('{ESC}')
 Start-Sleep 2
 Click 790 25
-MoveTo 590 73
-MoveTo 592 75
+MoveTo 590 52
+MoveTo 592 54
 Start-Sleep 1
 Picture '3-menu'
 $p.Refresh()

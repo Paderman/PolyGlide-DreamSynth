@@ -7,8 +7,8 @@ original keep working.
 **New**
 
 - Runs on Linux as well as on Windows.
-- Preset menu, sorted by kind of sound, with ticks at the current preset and two arrows to step through. Before, every preset had to be
-  opened with a file dialog.
+- Preset menu, sorted by kind of sound, with ticks at the current preset and two arrows to step through.
+  Before, every preset had to be opened with a file dialog.
 - The 49 presets are inside the plugin. Presets you save appear in the menu under "My presets".
 - "LOAD FILE" reads WAV, AIFF, FLAC, OGG and MP3. Short files are taken as a single cycle, as before. From a
   longer recording the plugin cuts out one cycle of the note; before, the whole recording was squeezed into
