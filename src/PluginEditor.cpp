@@ -118,6 +118,16 @@ namespace PolyGlide
         return name;
     }
 
+    // Windows takes a single & in a menu as the mark of a shortcut
+    static std::string menuText(std::string text)
+    {
+#ifdef _WIN32
+        for (size_t at = 0; (at = text.find('&', at)) != std::string::npos; at += 2)
+            text.insert(at, 1, '&');
+#endif
+        return text;
+    }
+
     static const char *const presetGroups[] = {"Pads", "Strings", "Choirs", "Brass & Winds", "Keys & Bells", "Leads", "Bass", "My presets"};
 
     static int presetGroup(const std::string &name)
@@ -991,14 +1001,14 @@ void PolyGlideEditor::showPresetMenu()
         auto &group = groups[presetGroup(name)];
         if (!group)
             group = makeOwned<COptionMenu>();
-        auto *item = new CCommandMenuItem(CCommandMenuItem::Desc(readablePresetName(name).c_str()));
+        auto *item = new CCommandMenuItem(CCommandMenuItem::Desc(menuText(readablePresetName(name)).c_str()));
         item->setActions([this, path = file.u8string()](CCommandMenuItem *) { loadPresetFile(path); });
         item->setChecked(name == pgCtrl->currentPresetName);
         group->addEntry(item);
     }
     for (size_t g = 0; g < std::size(presetGroups); ++g)
         if (groups[g])
-            menu->addEntry(groups[g], presetGroups[g]);
+            menu->addEntry(groups[g], menuText(presetGroups[g]).c_str());
     if (menu->getNbEntries() > 0)
         menu->addSeparator();
     auto *open = new CCommandMenuItem(CCommandMenuItem::Desc("Open file..."));
