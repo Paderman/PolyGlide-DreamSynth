@@ -1,4 +1,4 @@
-# Opens the plugin in Steinberg's editorhost, steps to the next preset, opens the preset menu, and takes pictures.
+# Opens the plugin in Steinberg's editorhost, steps to the next preset, opens a file dialog and the preset menu, and takes pictures.
 $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName System.Windows.Forms, System.Drawing
 Add-Type @'
@@ -40,6 +40,11 @@ function Picture($name) {
 Picture '1-open'
 Click 898 25
 Picture '2-next-preset'
+Click 152 66
+Start-Sleep 3
+Picture '4-file-dialog'
+[System.Windows.Forms.SendKeys]::SendWait('{ESC}')
+Start-Sleep 2
 Click 790 25
 MoveTo 590 73
 MoveTo 592 75

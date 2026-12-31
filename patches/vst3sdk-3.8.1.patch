@@ -27,10 +27,23 @@ index 0c63c1c..1b6c5c7 100644
  
      add_subdirectory(${vstgui_SOURCE_DIR} ${CMAKE_CURRENT_BINARY_DIR}/VSTGUI.build)
 diff --git a/vstgui4/vstgui/lib/platform/linux/x11fileselector.cpp b/vstgui4/vstgui/lib/platform/linux/x11fileselector.cpp
-index f727b81..7745edf 100644
+index f727b81..1aa535f 100644
 --- a/vstgui4/vstgui/lib/platform/linux/x11fileselector.cpp
 +++ b/vstgui4/vstgui/lib/platform/linux/x11fileselector.cpp
-@@ -12,6 +12,9 @@
+@@ -3,15 +3,22 @@
+ // distribution and at http://github.com/steinbergmedia/vstgui/LICENSE
+ 
+ #include "x11fileselector.h"
++#include "x11platform.h"
++#include <xcb/xcb.h>
++#include <fcntl.h>
+ #include <unistd.h>
+ #include <sys/wait.h>
+ #include <sys/types.h>
+ #include <signal.h>
++#include <algorithm>
+ #include <string>
+ #include <vector>
  #include <memory>
  #include <cerrno>
  #include <cassert>
@@ -40,7 +53,140 @@ index f727b81..7745edf 100644
  extern "C" { extern char **environ; }
  
  //------------------------------------------------------------------------
-@@ -97,6 +100,37 @@ private:
+@@ -22,16 +29,71 @@ static constexpr auto kdialogpath = "/usr/bin/kdialog";
+ static constexpr auto zenitypath = "/usr/bin/zenity";
+ 
+ //------------------------------------------------------------------------
+-struct FileSelector : IPlatformFileSelector
++struct FileSelector : IPlatformFileSelector, IEventHandler, std::enable_shared_from_this<FileSelector>
+ {
+-	FileSelector (PlatformFileSelectorStyle style) : style (style) { identifiyExDialogType (); }
++	FileSelector (PlatformFileSelectorStyle style, uint32_t parentWindow)
++	: style (style), parentWindow (parentWindow)
++	{
++		identifiyExDialogType ();
++	}
+ 
+-	~FileSelector () noexcept { closeProcess (); }
++	~FileSelector () noexcept
++	{
++		stopListening ();
++		closeProcess ();
++	}
+ 
+ 	bool cancel () override
+ 	{
++		auto self = shared_from_this ();
++		const bool wasOpen = listening;
++		output.clear ();
++		finish ();
++		return wasOpen;
++	}
++
++	// The dialog has written something or was closed
++	void onEvent () override
++	{
++		auto self = shared_from_this ();
++		char buffer[1024];
++		const auto count = read (readerFd, buffer, sizeof (buffer));
++		if (count > 0)
++			output.append (buffer, static_cast<size_t> (count));
++		else if (count == 0 || (errno != EINTR && errno != EAGAIN))
++			finish ();
++	}
++
++	void stopListening ()
++	{
++		if (listening)
++		{
++			if (auto runLoop = RunLoop::get ())
++				runLoop->unregisterEventHandler (this);
++			listening = false;
++		}
++	}
++
++	void finish ()
++	{
++		stopListening ();
+ 		closeProcess ();
+-		return false;
++		auto callback = std::move (doneCallback);
++		doneCallback = nullptr;
++		if (callback)
++			callback (pathsFrom (output));
++	}
++
++	static std::vector<UTF8String> pathsFrom (std::string path)
++	{
++		std::vector<UTF8String> result;
++		if (!path.empty () && path[0] == '/')
++		{
++			if (path.back () == '\n')
++				path.pop_back ();
++			result.emplace_back (path);
++		}
++		return result;
+ 	}
+ 
+ 	bool runDialog (const PlatformFileSelectorConfig& config)
+@@ -50,35 +112,31 @@ struct FileSelector : IPlatformFileSelector
+ 
+ 	bool run (const PlatformFileSelectorConfig& config) override
+ 	{
+-		if (runDialog (config))
++		if (listening || !runDialog (config))
++			return false;
++		output.clear ();
++		// Without waiting for the dialog: the host shares this thread and would stand still
++		if (!hasBit (config.flags, PlatformFileSelectorFlags::RunModal))
+ 		{
+-			std::string path;
+-			path.reserve (1024);
+-
+-			ssize_t count;
+-			char buffer[1024];
+-			while ((count = read (readerFd, buffer, sizeof (buffer))) > 0 ||
+-				   (count == -1 && errno == EINTR))
++			auto runLoop = RunLoop::get ();
++			if (runLoop && runLoop->registerEventHandler (readerFd, this))
+ 			{
+-				if (count > 0)
+-					path.append (buffer, count);
++				listening = true;
++				doneCallback = config.doneCallback;
++				return true;
+ 			}
+-
+-			std::vector<UTF8String> result;
+-			if (count != -1)
+-			{
+-				if (! path.empty () && path[0] == '/')
+-				{
+-					if (path.back () == '\n')
+-						path.pop_back ();
+-					result.emplace_back (path);
+-				}
+-			}
+-			if (config.doneCallback)
+-				config.doneCallback (std::move (result));
+-			return true;
+ 		}
+-		return false;
++		ssize_t count;
++		char buffer[1024];
++		while ((count = read (readerFd, buffer, sizeof (buffer))) > 0 ||
++			   (count == -1 && errno == EINTR))
++		{
++			if (count > 0)
++				output.append (buffer, static_cast<size_t> (count));
++		}
++		doneCallback = config.doneCallback;
++		finish ();
++		return true;
+ 	}
+ 
+ private:
+@@ -97,6 +155,37 @@ private:
  			exDialogType = ExDialogType::kdialog;
  	}
  
@@ -78,7 +224,18 @@ index f727b81..7745edf 100644
  	bool runKDialog (const PlatformFileSelectorConfig& config)
  	{
  		std::vector<std::string> args;
-@@ -118,8 +152,13 @@ private:
+@@ -113,13 +202,24 @@ private:
+ 			args.push_back ("--getexistingdirectory");
+ 		if (hasBit (config.flags, PlatformFileSelectorFlags::MultiFileSelection))
+ 			args.push_back ("--multiple");
++		if (parentWindow)
++		{
++			// in front of the plugin window
++			args.push_back ("--attach");
++			args.push_back (std::to_string (parentWindow));
++		}
+ 		if (!config.title.empty ())
+ 		{
  			args.push_back ("--title");
  			args.push_back (config.title.getString ());
  		}
@@ -92,7 +249,7 @@ index f727b81..7745edf 100644
  		if (startProcess (convertToArgv (args).data ()))
  		{
  			return true;
-@@ -143,7 +182,10 @@ private:
+@@ -143,7 +243,10 @@ private:
  		if (!config.title.empty ())
  			args.push_back ("--title=" + config.title.getString ());
  		if (!config.initialPath.empty ())
@@ -104,6 +261,87 @@ index f727b81..7745edf 100644
  		if (startProcess (convertToArgv (args).data ()))
  		{
  			return true;
+@@ -174,7 +277,7 @@ private:
+ 		};
+ 
+ 		PipePair rw;
+-		if (pipe (rw.fd) != 0)
++		if (pipe2 (rw.fd, O_CLOEXEC) != 0)
+ 			return false;
+ 
+ #if 0
+@@ -190,6 +293,17 @@ private:
+ 				continue;
+ 			cleanEnviron.push_back (*envp);
+ 		}
++		// Only X11 windows can be put in front of the plugin window, which is one itself
++		static char platform[] = "QT_QPA_PLATFORM=xcb;wayland";
++		if (parentWindow && exDialogType == ExDialogType::kdialog)
++		{
++			cleanEnviron.erase (std::remove_if (cleanEnviron.begin (), cleanEnviron.end (),
++												[] (const char* entry) {
++													return strncmp (entry, "QT_QPA_PLATFORM=", 16) == 0;
++												}),
++								cleanEnviron.end ());
++			cleanEnviron.push_back (platform);
++		}
+ 		cleanEnviron.push_back (nullptr);
+ 		char** envp = cleanEnviron.data ();
+ #endif
+@@ -247,12 +361,52 @@ private:
+ 	ExDialogType exDialogType{ExDialogType::none};
+ 	pid_t spawnPid = -1;
+ 	int readerFd = -1;
++	uint32_t parentWindow = 0;
++	bool listening = false;
++	std::string output;
++	decltype (PlatformFileSelectorConfig::doneCallback) doneCallback;
+ };
+ 
++//------------------------------------------------------------------------
++// The window of the host around the plugin: the one the window manager knows
++static uint32_t findTopLevelWindow (uint32_t window)
++{
++	auto connection = RunLoop::instance ().getXcbConnection ();
++	if (!connection || !window)
++		return 0;
++	xcb_atom_t wmState = XCB_ATOM_NONE;
++	if (auto reply = xcb_intern_atom_reply (
++			connection, xcb_intern_atom (connection, true, 8, "WM_STATE"), nullptr))
++	{
++		wmState = reply->atom;
++		free (reply);
++	}
++	if (wmState == XCB_ATOM_NONE)
++		return 0;
++	for (int depth = 0; depth < 32 && window; ++depth)
++	{
++		if (auto reply = xcb_get_property_reply (
++				connection,
++				xcb_get_property (connection, false, window, wmState, XCB_ATOM_ANY, 0, 0), nullptr))
++		{
++			const bool found = reply->type != XCB_ATOM_NONE;
++			free (reply);
++			if (found)
++				return window;
++		}
++		auto reply = xcb_query_tree_reply (connection, xcb_query_tree (connection, window), nullptr);
++		if (!reply)
++			return 0;
++		window = reply->parent;
++		free (reply);
++	}
++	return 0;
++}
++
+ //------------------------------------------------------------------------
+ PlatformFileSelectorPtr createFileSelector (PlatformFileSelectorStyle style, Frame* frame)
+ {
+-	return std::make_shared<FileSelector> (style);
++	return std::make_shared<FileSelector> (style, frame ? findTopLevelWindow (static_cast<IX11Frame*> (frame)->getX11WindowID ()) : 0);
+ }
+ 
+ //------------------------------------------------------------------------
 diff --git a/vstgui4/vstgui/lib/platform/linux/x11frame.cpp b/vstgui4/vstgui/lib/platform/linux/x11frame.cpp
 index 78b1111..357efaa 100644
 --- a/vstgui4/vstgui/lib/platform/linux/x11frame.cpp

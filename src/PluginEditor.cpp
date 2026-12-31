@@ -95,6 +95,8 @@ namespace PolyGlide
 #endif
     }
 
+    static std::string lastWaveDir;
+
     static void beginInPresetFolder(CNewFileSelector *selector)
     {
         std::error_code error;
@@ -614,6 +616,11 @@ private:
 
     void PLUGIN_API PolyGlideEditor::close()
     {
+        if (auto dialog = fileDialog)
+        {
+            fileDialog = nullptr;
+            dialog->cancel();
+        }
         controls.clear();
         valueBoxes.clear();
         loadPresetBtn = nullptr;
@@ -676,7 +683,6 @@ private:
             if (selector)
             {
                 selector->setTitle(oscIdx == 0 ? "Select Osc 1 Waveform or Recording" : "Select Osc 2 Waveform or Recording");
-                static std::string lastWaveDir;
                 if (!lastWaveDir.empty() && std::filesystem::exists(fromUtf8(lastWaveDir)))
                 {
                     selector->setInitialDirectory(lastWaveDir.c_str());
@@ -690,40 +696,7 @@ private:
                 static const char *const types[][2] = {{"WAV", "wav"}, {"FLAC", "flac"}, {"AIFF", "aif"}, {"AIFF", "aiff"}, {"OGG Vorbis", "ogg"}, {"MP3", "mp3"}};
                 for (auto &type : types)
                     selector->addFileExtension(CFileExtension(type[0], type[1]));
-                if (selector->runModal())
-                {
-                    UTF8StringPtr path = selector->getSelectedFile(0);
-                    auto *pgCtrl = dynamic_cast<PluginController *>(controller.get());
-                    const bool loaded = path && pgCtrl && pgCtrl->loadWavetableFromFile(oscIdx, path);
-                    if (path && loadWaveBtn[oscIdx])
-                        loadWaveBtn[oscIdx]->setLabel(loaded ? "LOAD FILE" : "NO SOUND", !loaded);
-                    if (loaded)
-                    {
-                        pgCtrl->presetValues[(oscIdx == 0) ? kOsc1WaveId : kOsc2WaveId] = -1;      // not the wave of the preset any more
-                        Steinberg::Vst::ParamID waveParam = (oscIdx == 0) ? kOsc1WaveId : kOsc2WaveId;
-                        controller->beginEdit(waveParam);
-                        controller->setParamNormalized(waveParam, 1.0);
-                        controller->performEdit(waveParam, 1.0);
-                        controller->endEdit(waveParam);
-                        setParamNormalized(waveParam, 1.0);
-                        lastWaveDir = fromUtf8(path).parent_path().u8string();
-
-                        for (auto *ctrl : controls)
-                        {
-                            if (static_cast<Steinberg::Vst::ParamID>(ctrl->getTag()) == waveParam)
-                            {
-                                if (auto *menu = dynamic_cast<COptionMenu *>(ctrl))
-                                {
-                                    if (auto *entry = menu->getEntry(11))
-                                    {
-                                        entry->setTitle(pgCtrl->customWaveName[oscIdx].c_str());
-                                    }
-                                    menu->invalid();
-                                }
-                            }
-                        }
-                    }
-                }
+                openFileDialog(selector, [this, oscIdx](const std::string &path) { loadWave(oscIdx, path); });
             }
             return;
         }
@@ -808,55 +781,108 @@ private:
     {
         if (!frame)
             return;
+        if (fileDialog)
+            return;
         auto selector = owned(CNewFileSelector::create(frame, CNewFileSelector::kSelectSaveFile));
         if (selector)
         {
             selector->setTitle("Save PolyGlide User Preset"); beginInPresetFolder(selector);
             selector->setDefaultExtension(CFileExtension("PolyGlide Preset", "pgpreset"));
-            if (selector->runModal())
-            {
-                UTF8StringPtr rawPath = selector->getSelectedFile(0);
-                if (rawPath)
-                {
-                    std::string finalPath = rawPath;
-                    if (finalPath.size() < 9 || finalPath.substr(finalPath.size() - 9) != ".pgpreset")
-                    {
-                        finalPath += ".pgpreset";
-                    }
-                    std::ofstream out(fromUtf8(finalPath), std::ios::binary);
-                    if (out.is_open())
-                    {
-                        float vals[kNumParams] = {};
-                        for (int i = 0; i < kNumParams; ++i)
-                        {
-                            vals[i] = static_cast<float>(controller->getParamNormalized(static_cast<Steinberg::Vst::ParamID>(i)));
-                        }
-                        out.write(reinterpret_cast<const char *>(vals), sizeof(vals));
+            openFileDialog(selector, [this](const std::string &path) { savePresetFile(path); });
+        }
+    }
 
-                        if (auto *pgCtrl = dynamic_cast<PluginController *>(controller.get()))
-                        {
-                            uint8_t flags[2] = {static_cast<uint8_t>(pgCtrl->hasCustomWave[0] ? 1 : 0),
-                                                static_cast<uint8_t>(pgCtrl->hasCustomWave[1] ? 1 : 0)};
-                            out.write(reinterpret_cast<const char *>(flags), 2);
-                            for (int osc = 0; osc < 2; ++osc)
-                            {
-                                if (pgCtrl->hasCustomWave[osc])
-                                {
-                                    out.write(reinterpret_cast<const char *>(pgCtrl->customWaveData[osc].data()),
-                                              sizeof(float) * kWavetableSize);
-                                    char nameBuf[32] = {};
-                                    std::strncpy(nameBuf, pgCtrl->customWaveName[osc].c_str(), 31);
-                                    out.write(nameBuf, 32);
-                                }
-                            }
-                            pgCtrl->rememberPreset(fromUtf8(finalPath).stem().u8string());
-                            updatePresetName();
-                        }
+void PolyGlideEditor::savePresetFile(std::string finalPath)
+{
+    if (finalPath.size() < 9 || finalPath.substr(finalPath.size() - 9) != ".pgpreset")
+    {
+        finalPath += ".pgpreset";
+    }
+    std::ofstream out(fromUtf8(finalPath), std::ios::binary);
+    if (out.is_open())
+    {
+        float vals[kNumParams] = {};
+        for (int i = 0; i < kNumParams; ++i)
+        {
+            vals[i] = static_cast<float>(controller->getParamNormalized(static_cast<Steinberg::Vst::ParamID>(i)));
+        }
+        out.write(reinterpret_cast<const char *>(vals), sizeof(vals));
+
+        if (auto *pgCtrl = dynamic_cast<PluginController *>(controller.get()))
+        {
+            uint8_t flags[2] = {static_cast<uint8_t>(pgCtrl->hasCustomWave[0] ? 1 : 0),
+                                static_cast<uint8_t>(pgCtrl->hasCustomWave[1] ? 1 : 0)};
+            out.write(reinterpret_cast<const char *>(flags), 2);
+            for (int osc = 0; osc < 2; ++osc)
+            {
+                if (pgCtrl->hasCustomWave[osc])
+                {
+                    out.write(reinterpret_cast<const char *>(pgCtrl->customWaveData[osc].data()),
+                              sizeof(float) * kWavetableSize);
+                    char nameBuf[32] = {};
+                    std::strncpy(nameBuf, pgCtrl->customWaveName[osc].c_str(), 31);
+                    out.write(nameBuf, 32);
+                }
+            }
+            pgCtrl->rememberPreset(fromUtf8(finalPath).stem().u8string());
+            updatePresetName();
+        }
+    }
+}
+
+void PolyGlideEditor::loadWave(int oscIdx, const std::string &path)
+{
+    auto *pgCtrl = dynamic_cast<PluginController *>(controller.get());
+    const bool loaded = pgCtrl && pgCtrl->loadWavetableFromFile(oscIdx, path);
+    if (loadWaveBtn[oscIdx])
+        loadWaveBtn[oscIdx]->setLabel(loaded ? "LOAD FILE" : "NO SOUND", !loaded);
+    if (loaded)
+    {
+        pgCtrl->presetValues[(oscIdx == 0) ? kOsc1WaveId : kOsc2WaveId] = -1;      // not the wave of the preset any more
+        Steinberg::Vst::ParamID waveParam = (oscIdx == 0) ? kOsc1WaveId : kOsc2WaveId;
+        controller->beginEdit(waveParam);
+        controller->setParamNormalized(waveParam, 1.0);
+        controller->performEdit(waveParam, 1.0);
+        controller->endEdit(waveParam);
+        setParamNormalized(waveParam, 1.0);
+        lastWaveDir = fromUtf8(path).parent_path().u8string();
+
+        for (auto *ctrl : controls)
+        {
+            if (static_cast<Steinberg::Vst::ParamID>(ctrl->getTag()) == waveParam)
+            {
+                if (auto *menu = dynamic_cast<COptionMenu *>(ctrl))
+                {
+                    if (auto *entry = menu->getEntry(11))
+                    {
+                        entry->setTitle(pgCtrl->customWaveName[oscIdx].c_str());
                     }
+                    menu->invalid();
                 }
             }
         }
     }
+}
+
+// Does not wait for the dialog, so that the host keeps running
+void PolyGlideEditor::openFileDialog(CNewFileSelector *selector, std::function<void(const std::string &)> chosen)
+{
+    if (fileDialog)
+        return;
+    fileDialog = selector;
+    const std::weak_ptr<int> stillThere = alive;
+    const bool opened = selector->run([this, stillThere, chosen](CNewFileSelector *dialog) {
+        if (stillThere.expired())
+            return;
+        const UTF8StringPtr path = dialog->getSelectedFile(0);
+        const std::string file = path ? path : "";
+        fileDialog = nullptr;
+        if (frame && !file.empty())
+            chosen(file);
+    });
+    if (!opened && !stillThere.expired())
+        fileDialog = nullptr;
+}
 
 void PolyGlideEditor::loadUserPreset()
 {
@@ -867,11 +893,7 @@ void PolyGlideEditor::loadUserPreset()
     {
         selector->setTitle("Load PolyGlide User Preset"); beginInPresetFolder(selector);
         selector->addFileExtension(CFileExtension("PolyGlide Preset", "pgpreset"));
-        if (selector->runModal())
-        {
-            if (UTF8StringPtr path = selector->getSelectedFile(0))
-                loadPresetFile(path);
-        }
+        openFileDialog(selector, [this](const std::string &path) { loadPresetFile(path); });
     }
 }
 

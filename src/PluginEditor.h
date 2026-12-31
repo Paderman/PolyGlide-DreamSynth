@@ -1,7 +1,9 @@
 #pragma once
 #include "public.sdk/source/vst/vstguieditor.h"
 #include "vstgui/vstgui.h"
+#include <functional>
 #include <map>
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -34,6 +36,9 @@ private:
     void syncValueBox(Steinberg::Vst::ParamID tag, float norm);
     void setReadmeVisible(bool show);
     void recognisePreset();
+    void loadWave(int oscIdx, const std::string &path);
+    void savePresetFile(std::string finalPath);
+    void openFileDialog(VSTGUI::CNewFileSelector *selector, std::function<void(const std::string &)> chosen);
     void updatePresetName();
 
     std::vector<VSTGUI::CControl*> controls;
@@ -41,6 +46,8 @@ private:
     VectorToggle* loadPresetBtn = nullptr;
     VectorToggle* loadWaveBtn[2] = {};
     std::string shownPreset;
+    VSTGUI::SharedPointer<VSTGUI::CNewFileSelector> fileDialog;      // the one that is open
+    std::shared_ptr<int> alive = std::make_shared<int>(0);
     VectorToggle* readmeBtn = nullptr;
     VectorToggle* readmeCloseBtn = nullptr;
     VSTGUI::CViewContainer* readmeOverlay = nullptr;

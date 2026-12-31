@@ -20,7 +20,8 @@ original keep working.
 - The three filter frequencies told the DAW wrong default values (37 Hz instead of 1800 Hz for filter 1).
 - A new instance showed every knob at zero, and a project saved without touching the knobs was silent when
   it was opened again. The plugin now begins with its intended start values.
-- Linux: file dialogs only show files of the right kind.
+- Linux: while a file dialog was open, the whole DAW stood still, and with KDE the dialog could open behind the
+  plugin window. Now the DAW keeps running and the dialog is in front. It only shows files of the right kind.
 - Windows: presets and audio files in folders with umlauts or other special characters.
 
 **Known**
