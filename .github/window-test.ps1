@@ -29,8 +29,8 @@ $size = New-Object Rect; [Win]::GetClientRect($h, [ref]$size) | Out-Null
 $o = New-Object Pt; [Win]::ClientToScreen($h, [ref]$o) | Out-Null
 $scale = $size.Right / 920
 Write-Host "window $($size.Right) x $($size.Bottom) at $($o.X), $($o.Y)"
-function Move($x, $y) { [Win]::SetCursorPos($o.X + $x * $scale, $o.Y + $y * $scale) | Out-Null; Start-Sleep -Milliseconds 300 }
-function Click($x, $y) { Move $x $y; [Win]::mouse_event(2, 0, 0, 0, [UIntPtr]::Zero); Start-Sleep -Milliseconds 80; [Win]::mouse_event(4, 0, 0, 0, [UIntPtr]::Zero); Start-Sleep 1 }
+function MoveTo($x, $y) { [Win]::SetCursorPos($o.X + $x * $scale, $o.Y + $y * $scale) | Out-Null; Start-Sleep -Milliseconds 300 }
+function Click($x, $y) { MoveTo $x $y; [Win]::mouse_event(2, 0, 0, 0, [UIntPtr]::Zero); Start-Sleep -Milliseconds 80; [Win]::mouse_event(4, 0, 0, 0, [UIntPtr]::Zero); Start-Sleep 1 }
 function Picture($name) {
   $b = [System.Windows.Forms.SystemInformation]::VirtualScreen
   $bmp = New-Object System.Drawing.Bitmap $b.Width, $b.Height
@@ -41,8 +41,8 @@ Picture '1-open'
 Click 898 25
 Picture '2-next-preset'
 Click 790 25
-Move 590 73
-Move 592 75
+MoveTo 590 73
+MoveTo 592 75
 Start-Sleep 1
 Picture '3-menu'
 $p.Refresh()
