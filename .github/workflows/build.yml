@@ -1,0 +1,102 @@
+name: Build
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  linux:
+    runs-on: ubuntu-latest
+    container: ubuntu:22.04          # old enough to run on Ubuntu 22.04, Debian 12 and everything newer
+    env:
+      WORK: ${{ github.workspace }}/work
+      DEBIAN_FRONTEND: noninteractive
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Tools
+        run: |
+          apt-get update -q
+          apt-get install -yq --no-install-recommends build-essential python3-pip git ca-certificates patch pkg-config \
+            libx11-dev libxcb1-dev libxcb-util-dev libxcb-cursor-dev libxcb-keysyms1-dev libxcb-xkb-dev \
+            libxcb-render-util0-dev libxcb-image0-dev libxkbcommon-dev libxkbcommon-x11-dev libcairo2-dev \
+            libpango1.0-dev libfontconfig-dev libfreetype-dev libexpat1-dev libglib2.0-dev libwayland-dev \
+            wayland-protocols xvfb xauth libasound2 libcurl4 curl zip unzip
+          pip3 install -q cmake==3.31.6
+      - uses: actions/checkout@v4
+      - run: bash build.sh release
+      - name: Test
+        run: |
+          curl -fsSL -o pluginval.zip https://github.com/Tracktion/pluginval/releases/download/v1.0.4/pluginval_Linux.zip
+          unzip -q pluginval.zip
+          xvfb-run -a ./pluginval --strictness-level 10 --validate-in-process --validate "$WORK/build/VST3/Release/PolyGlide-DreamSynth.vst3"
+      - name: Package
+        run: |
+          mkdir package
+          cp -r "$WORK/build/VST3/Release/PolyGlide-DreamSynth.vst3" INSTALL.txt LICENSE licenses package/
+          cd package && zip -qr ../PolyGlide-DreamSynth-Linux-x64.zip .
+      - uses: actions/upload-artifact@v4
+        with:
+          name: linux
+          path: PolyGlide-DreamSynth-Linux-x64.zip
+
+  windows:
+    runs-on: windows-2022
+    env:
+      WORK: ${{ github.workspace }}/work
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - run: bash build.sh release
+        env:
+          CMAKE_ARGS: -DSMTG_ENABLE_VST3_HOSTING_EXAMPLES=ON
+          EXTRA_TARGETS: editorhost
+      - name: Test
+        run: |
+          curl -fsSL -o pluginval.zip https://github.com/Tracktion/pluginval/releases/download/v1.0.4/pluginval_Windows.zip
+          unzip -q pluginval.zip
+          ./pluginval.exe --strictness-level 10 --validate-in-process --validate "$(cygpath -w "$WORK/build/VST3/Release/PolyGlide-DreamSynth.vst3")"
+      - name: Pictures of the window
+        shell: pwsh
+        run: ./.github/window-test.ps1
+      - name: Package
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory package | Out-Null
+          Copy-Item -Recurse "$env:WORK/build/VST3/Release/PolyGlide-DreamSynth.vst3", INSTALL.txt, LICENSE, licenses package
+          Get-ChildItem -Recurse -Include *.lib, *.exp, *.pdb, *.ilk package | Remove-Item
+          Compress-Archive -Path package/* -DestinationPath PolyGlide-DreamSynth-Windows-x64.zip
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows
+          path: PolyGlide-DreamSynth-Windows-x64.zip
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: windows-pictures
+          path: pictures
+
+  # A tag such as v1.1.0 prepares a release. It stays a draft until someone publishes it.
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [linux, windows]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: '{linux,windows}'
+          merge-multiple: true
+      - run: gh release create "$GITHUB_REF_NAME" --draft --verify-tag --title "PolyGlide-DreamSynth ${GITHUB_REF_NAME#v}" --notes-file CHANGES.md PolyGlide-DreamSynth-*.zip
+        env:
+          GH_TOKEN: ${{ github.token }}

@@ -10,7 +10,7 @@ BEGIN_FACTORY_DEF("Flow Music", "https://flowmusic.app", "mailto:support@flowmus
                "PolyGlide-DreamSynth",
                Steinberg::Vst::kDistributable,
                Steinberg::Vst::PlugType::kInstrumentSynth,
-               "1.0.0",
+               "1.1.0",
                kVstVersionString,
                PolyGlide::PluginProcessor::createInstance)
 
@@ -20,7 +20,7 @@ BEGIN_FACTORY_DEF("Flow Music", "https://flowmusic.app", "mailto:support@flowmus
                "PolyGlide-DreamSynthController",
                0,
                "",
-               "1.0.0",
+               "1.1.0",
                kVstVersionString,
                PolyGlide::PluginController::createInstance)
 

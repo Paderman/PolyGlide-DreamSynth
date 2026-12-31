@@ -1,11 +1,27 @@
 #include "PluginEditor.h"
 #include "PluginController.h"
 #include "pluginterfaces/base/ustring.h"
+#include <algorithm>
+#include <cctype>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <fstream>
 #include <filesystem>
+#if SMTG_OS_WINDOWS
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#include <shlobj.h>
+#else
+#include <dlfcn.h>
+#endif
+#if SMTG_OS_LINUX
+#include "public.sdk/source/vst/vstgui_linux_runloop_support.h"
+#include "vstgui/lib/platform/linux/linuxfactory.h"
+#include "vstgui/lib/platform/platform_x11.h"
+#endif
 
 namespace PolyGlide
 {
@@ -20,8 +36,125 @@ namespace PolyGlide
     kLoadWave2Tag = 9003,
     kReadmeTag = 9004,
     kReadmeCloseTag = 9005,
+    kPreviousPresetTag = 9006,
+    kNextPresetTag = 9007,
     kTextEditBase = 10000
 };
+
+    static void strokeArc(CDrawContext *context, const CRect &rect, float start, float end)
+    {
+#if SMTG_OS_LINUX      // drawArc takes degrees for radians there (VST3 SDK 3.8.1), a path does not
+        if (end - start < 0.01f)
+            return;
+        if (auto path = owned(context->createGraphicsPath()))
+        {
+            path->addArc(rect, start, end, true);
+            context->drawGraphicsPath(path, CDrawContext::kPathStroked);
+        }
+#else
+        context->drawArc(rect, start, end);
+#endif
+    }
+
+    // VSTGUI passes paths as UTF-8, on every system
+    static std::filesystem::path fromUtf8(const std::string &path) { return std::filesystem::u8path(path); }
+
+    // The presets that come with the plugin lie inside its bundle: <name>.vst3/Contents/Resources/Presets
+    static std::filesystem::path suppliedPresetFolder()
+    {
+        static const int here = 0;
+        std::filesystem::path binary;
+#if SMTG_OS_WINDOWS
+        HMODULE module = nullptr;
+        std::wstring name(32768, L'\0');
+        if (GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+                               reinterpret_cast<LPCWSTR>(&here), &module))
+        {
+            name.resize(GetModuleFileNameW(module, &name[0], static_cast<DWORD>(name.size())));
+            binary = name;
+        }
+#else
+        Dl_info info = {};
+        if (dladdr(&here, &info) && info.dli_fname)
+            binary = info.dli_fname;
+#endif
+        return binary.parent_path().parent_path() / "Resources" / "Presets";
+    }
+
+    // Presets the user saves. They survive an update of the plugin.
+    static std::filesystem::path userPresetFolder()
+    {
+#if SMTG_OS_WINDOWS
+        wchar_t documents[MAX_PATH] = {};
+        if (FAILED(SHGetFolderPathW(nullptr, CSIDL_PERSONAL, nullptr, SHGFP_TYPE_CURRENT, documents)))
+            return {};
+        return std::filesystem::path(documents) / "PolyGlide-DreamSynth" / "Presets";
+#else
+        const char *home = std::getenv("HOME");
+        return home ? std::filesystem::path(home) / ".local/share/PolyGlide-DreamSynth/Presets" : std::filesystem::path();
+#endif
+    }
+
+    static void beginInPresetFolder(CNewFileSelector *selector)
+    {
+        std::error_code error;
+        const auto folder = userPresetFolder();
+        std::filesystem::create_directories(folder, error);
+        if (std::filesystem::is_directory(folder, error))
+            selector->setInitialDirectory(folder.u8string().c_str());
+    }
+
+    // The presets that come with the synth begin with a number: "05_Vangelis_Horizon"
+    static bool isSuppliedPreset(const std::string &name)
+    {
+        return name.size() > 3 && std::isdigit((unsigned char)name[0]) && std::isdigit((unsigned char)name[1]) && name[2] == '_';
+    }
+
+    static std::string readablePresetName(std::string name)
+    {
+        if (isSuppliedPreset(name))
+            name.erase(0, 3);
+        std::replace(name.begin(), name.end(), '_', ' ');
+        return name;
+    }
+
+    static const char *const presetGroups[] = {"Pads", "Strings", "Choirs", "Brass & Winds", "Keys & Bells", "Leads", "Bass", "My presets"};
+
+    static int presetGroup(const std::string &name)
+    {
+        if (!isSuppliedPreset(name))
+            return 7;
+        static const struct { const char *word; int group; } words[] = {
+            {"Choir", 2}, {"String", 1}, {"Violins", 1}, {"Cello", 1}, {"Orchestra", 1}, {"Sitar", 1}, {"Harp_", 1},
+            {"Brass", 3}, {"Flute", 3}, {"Oboe", 3}, {"Bass", 6}, {"303", 6}, {"Lead", 5}, {"Grit", 5}, {"SciFi", 5}, {"Sine", 5}, {"Fifths", 5},
+            {"Rhodes", 4}, {"Keys", 4}, {"Clavinet", 4}, {"Harpsichord", 4}, {"Organ", 4}, {"Marimba", 4}, {"Kalimba", 4}, {"Bell", 4}, {"Music_Box", 4}, {"Vibraphone", 4}};
+        for (auto &w : words)
+            if (name.find(w.word) != std::string::npos)
+                return w.group;
+        return 0;
+    }
+
+    // In the order of the menu
+    static std::vector<std::filesystem::path> presetFiles()
+    {
+        std::vector<std::filesystem::path> files;
+        for (const auto &folder : {userPresetFolder(), suppliedPresetFolder()})
+        {
+            std::error_code error;
+            for (std::filesystem::directory_iterator it(folder, error), end; !error && it != end; it.increment(error))
+            {
+                const auto &file = it->path();
+                const bool known = std::any_of(files.begin(), files.end(), [&](const auto &f) { return f.filename() == file.filename(); });
+                if (file.extension() == ".pgpreset" && !known)      // a user preset replaces a supplied one of the same name
+                    files.push_back(file);
+            }
+        }
+        std::sort(files.begin(), files.end(), [](const auto &a, const auto &b) {
+            const int first = presetGroup(a.stem().u8string()), second = presetGroup(b.stem().u8string());
+            return first != second ? first < second : a < b;
+        });
+        return files;
+    }
 
     class VectorKnob : public CControl
     {
@@ -38,12 +171,12 @@ namespace PolyGlide
 
             context->setFrameColor(CColor(35, 53, 84, 255));
             context->setLineWidth(3.0);
-            context->drawArc(CRect(center.x - radius, center.y - radius, center.x + radius, center.y + radius), 135.f, 405.f);
+            strokeArc(context, CRect(center.x - radius, center.y - radius, center.x + radius, center.y + radius), 135.f, 405.f);
 
             float norm = getValueNormalized();
             float endAngle = 135.f + norm * 270.f;
             context->setFrameColor(CColor(0, 229, 255, 255));
-            context->drawArc(CRect(center.x - radius, center.y - radius, center.x + radius, center.y + radius), 135.f, endAngle);
+            strokeArc(context, CRect(center.x - radius, center.y - radius, center.x + radius, center.y + radius), 135.f, endAngle);
 
             CCoord capR = radius * 0.72;
             context->setFillColor(CColor(16, 26, 48, 255));
@@ -249,6 +382,18 @@ private:
 
     bool PLUGIN_API PolyGlideEditor::open(void *parent, const PlatformType &platformType)
     {
+#if SMTG_OS_LINUX      // the window needs the event loop of the host, otherwise it crashes
+        const auto *linuxFactory = getPlatformFactory().asLinuxFactory();
+        if (!linuxFactory->getRunLoop())
+            Steinberg::Linux::setupVSTGUIRunloop(plugFrame);
+        if (!linuxFactory->getRunLoop())
+            return false;
+        X11::FrameConfig linuxConfig;
+        linuxConfig.runLoop = linuxFactory->getRunLoop();
+        IPlatformFrameConfig *frameConfig = &linuxConfig;
+#else
+        IPlatformFrameConfig *frameConfig = nullptr;
+#endif
         CRect frameSize(0, 0, 920, 580);
         auto *newFrame = new CFrame(frameSize, this);
         newFrame->setBackgroundColor(CColor(11, 19, 43, 255));
@@ -256,21 +401,23 @@ private:
         auto *pgCtrl = dynamic_cast<PluginController *>(controller.get());
         std::string presetTitle = pgCtrl ? pgCtrl->currentPresetName : "LOAD PRESET";
 
-        CRect headerRect(12, 8, 620, 42);
+        CRect headerRect(12, 8, 566, 42);
         auto *headerLabel = new CTextLabel(headerRect, "POLYGLIDE - DREAMSYNTH   |   POLYPHONIC CHORD GLIDE & 3-FILTER ENGINE");
         headerLabel->setBackColor(CColor(20, 33, 61, 255));
         headerLabel->setFrameColor(CColor(0, 229, 255, 180));
         headerLabel->setFontColor(CColor(0, 229, 255, 255));
         headerLabel->setFont(kNormalFontBig);
         newFrame->addView(headerLabel);
-        readmeBtn = new VectorToggle(CRect(626, 11, 694, 39), this, kReadmeTag, "README", true);
+        readmeBtn = new VectorToggle(CRect(571, 11, 625, 39), this, kReadmeTag, "README", true);
         newFrame->addView(readmeBtn);
-        auto *saveBtn = new VectorToggle(CRect(700, 11, 780, 39), this, kSavePresetTag, "SAVE PRESET", true);
-        loadPresetBtn = new VectorToggle(CRect(786, 11, 908, 39), this, kLoadPresetTag, presetTitle.c_str(), true);
+        auto *saveBtn = new VectorToggle(CRect(630, 11, 710, 39), this, kSavePresetTag, "SAVE PRESET", true);
+        newFrame->addView(new VectorToggle(CRect(865, 11, 885, 39), this, kPreviousPresetTag, "<", true));
+        newFrame->addView(new VectorToggle(CRect(888, 11, 908, 39), this, kNextPresetTag, ">", true));
+        loadPresetBtn = new VectorToggle(CRect(718, 11, 862, 39), this, kLoadPresetTag, "PRESETS", true);
         newFrame->addView(saveBtn);
         newFrame->addView(loadPresetBtn);
         if (presetTitle != "LOAD PRESET") {
-        loadPresetBtn->setLabel(presetTitle, true);
+        loadPresetBtn->setLabel(readablePresetName(presetTitle), true);
         }
 
 
@@ -442,7 +589,7 @@ private:
         readmeOverlay->setVisible(false);
         newFrame->addView(readmeOverlay);
 
-        newFrame->open(parent, platformType);
+        newFrame->open(parent, platformType, frameConfig);
         frame = newFrame;
 
         for (auto *ctrl : controls)
@@ -502,7 +649,13 @@ private:
         }
         if (tag == kLoadPresetTag)
         {
-            loadUserPreset();
+            if (!frame->doAfterEventProcessing([this] { showPresetMenu(); }))
+                showPresetMenu();
+            return;
+        }
+        if (tag == kPreviousPresetTag || tag == kNextPresetTag)
+        {
+            stepPreset(tag == kNextPresetTag ? 1 : -1);
             return;
         }
         if (tag == kLoadWave1Tag || tag == kLoadWave2Tag)
@@ -513,7 +666,7 @@ private:
             {
                 selector->setTitle(oscIdx == 0 ? "Select Osc 1 Waveform (.wav)" : "Select Osc 2 Waveform (.wav)");
                 static std::string lastWaveDir;
-                if (!lastWaveDir.empty() && std::filesystem::exists(lastWaveDir))
+                if (!lastWaveDir.empty() && std::filesystem::exists(fromUtf8(lastWaveDir)))
                 {
                     selector->setInitialDirectory(lastWaveDir.c_str());
                 }
@@ -521,7 +674,7 @@ private:
                 {
                     auto musicDir = std::filesystem::path(userProfile) / "Music";
                     if (std::filesystem::exists(musicDir))
-                        selector->setInitialDirectory(musicDir.string().c_str());
+                        selector->setInitialDirectory(musicDir.u8string().c_str());
                 }
                 selector->addFileExtension(CFileExtension("WAV Waveform", "wav"));
                 if (selector->runModal())
@@ -536,7 +689,7 @@ private:
                         controller->performEdit(waveParam, 1.0);
                         controller->endEdit(waveParam);
                         setParamNormalized(waveParam, 1.0);
-                        lastWaveDir = std::filesystem::path(path).parent_path().string();
+                        lastWaveDir = fromUtf8(path).parent_path().u8string();
 
                         for (auto *ctrl : controls)
                         {
@@ -641,7 +794,7 @@ private:
         auto selector = owned(CNewFileSelector::create(frame, CNewFileSelector::kSelectSaveFile));
         if (selector)
         {
-            selector->setTitle("Save PolyGlide User Preset");
+            selector->setTitle("Save PolyGlide User Preset"); beginInPresetFolder(selector);
             selector->setDefaultExtension(CFileExtension("PolyGlide Preset", "pgpreset"));
             if (selector->runModal())
             {
@@ -653,7 +806,7 @@ private:
                     {
                         finalPath += ".pgpreset";
                     }
-                    std::ofstream out(finalPath, std::ios::binary);
+                    std::ofstream out(fromUtf8(finalPath), std::ios::binary);
                     if (out.is_open())
                     {
                         float vals[kNumParams] = {};
@@ -686,7 +839,7 @@ private:
                                 base = base.substr(0, dot);
                             pgCtrl->currentPresetName = base;
                             if (loadPresetBtn)
-                                loadPresetBtn->setLabel(base, true);
+                                loadPresetBtn->setLabel(readablePresetName(base), true);
                         }
                     }
                 }
@@ -701,85 +854,134 @@ void PolyGlideEditor::loadUserPreset()
     auto selector = owned(CNewFileSelector::create(frame, CNewFileSelector::kSelectFile));
     if (selector)
     {
-        selector->setTitle("Load PolyGlide User Preset");
+        selector->setTitle("Load PolyGlide User Preset"); beginInPresetFolder(selector);
         selector->addFileExtension(CFileExtension("PolyGlide Preset", "pgpreset"));
         if (selector->runModal())
         {
-            UTF8StringPtr path = selector->getSelectedFile(0);
-            if (path)
-            {
-                std::ifstream in(path, std::ios::binary);
-                if (in.is_open())
-                {
-                    float vals[kNumParams] = {};
-                    in.read(reinterpret_cast<char *>(vals), sizeof(vals));
-                    if (in.gcount() == sizeof(vals))
-                    {
-                        for (int i = 0; i < kNumParams; ++i)
-                        {
-                            auto id = static_cast<Steinberg::Vst::ParamID>(i);
-                            controller->beginEdit(id);
-                            controller->setParamNormalized(id, vals[i]);
-                            controller->performEdit(id, vals[i]);
-                            controller->endEdit(id);
-                            setParamNormalized(id, vals[i]);
-                        }
-                        if (auto *pgCtrl = dynamic_cast<PluginController *>(controller.get()))
-                        {
-                            uint8_t flags[2] = {};
-                            if (in.read(reinterpret_cast<char *>(flags), 2) && in.gcount() == 2)
-                            {
-                                for (int osc = 0; osc < 2; ++osc)
-                                {
-                                    if (flags[osc] == 1)
-                                    {
-                                        in.read(reinterpret_cast<char *>(pgCtrl->customWaveData[osc].data()), sizeof(float) * kWavetableSize);
-                                        pgCtrl->hasCustomWave[osc] = true;
-                                        char nameBuf[32] = {};
-                                        if (in.read(nameBuf, 32) && in.gcount() == 32 && nameBuf[0] != '\0')
-                                        {
-                                            pgCtrl->customWaveName[osc] = nameBuf;
-                                        }
-                                        else
-                                        {
-                                            pgCtrl->customWaveName[osc] = (osc == 0) ? "Preset WAV 1" : "Preset WAV 2";
-                                        }
-                                        pgCtrl->sendWavetableToProcessor(osc);
+            if (UTF8StringPtr path = selector->getSelectedFile(0))
+                loadPresetFile(path);
+        }
+    }
+}
 
-                                        Steinberg::Vst::ParamID wParam = (osc == 0) ? kOsc1WaveId : kOsc2WaveId;
-                                        setParamNormalized(wParam, 1.0);
-                                        for (auto *ctrl : controls)
+void PolyGlideEditor::loadPresetFile(const std::string &path)
+{
+    std::ifstream in(fromUtf8(path), std::ios::binary);
+    if (in.is_open())
+    {
+        float vals[kNumParams] = {};
+        in.read(reinterpret_cast<char *>(vals), sizeof(vals));
+        if (in.gcount() == sizeof(vals))
+        {
+            for (int i = 0; i < kNumParams; ++i)
+            {
+                auto id = static_cast<Steinberg::Vst::ParamID>(i);
+                controller->beginEdit(id);
+                controller->setParamNormalized(id, vals[i]);
+                controller->performEdit(id, vals[i]);
+                controller->endEdit(id);
+                setParamNormalized(id, vals[i]);
+            }
+            if (auto *pgCtrl = dynamic_cast<PluginController *>(controller.get()))
+            {
+                uint8_t flags[2] = {};
+                if (in.read(reinterpret_cast<char *>(flags), 2) && in.gcount() == 2)
+                {
+                    for (int osc = 0; osc < 2; ++osc)
+                    {
+                        if (flags[osc] == 1)
+                        {
+                            in.read(reinterpret_cast<char *>(pgCtrl->customWaveData[osc].data()), sizeof(float) * kWavetableSize);
+                            pgCtrl->hasCustomWave[osc] = true;
+                            char nameBuf[32] = {};
+                            if (in.read(nameBuf, 32) && in.gcount() == 32 && nameBuf[0] != '\0')
+                            {
+                                pgCtrl->customWaveName[osc] = nameBuf;
+                            }
+                            else
+                            {
+                                pgCtrl->customWaveName[osc] = (osc == 0) ? "Preset WAV 1" : "Preset WAV 2";
+                            }
+                            pgCtrl->sendWavetableToProcessor(osc);
+
+                            Steinberg::Vst::ParamID wParam = (osc == 0) ? kOsc1WaveId : kOsc2WaveId;
+                            setParamNormalized(wParam, 1.0);
+                            for (auto *ctrl : controls)
+                            {
+                                if (static_cast<Steinberg::Vst::ParamID>(ctrl->getTag()) == wParam)
+                                {
+                                    if (auto *menu = dynamic_cast<COptionMenu *>(ctrl))
+                                    {
+                                        if (auto *entry = menu->getEntry(11))
                                         {
-                                            if (static_cast<Steinberg::Vst::ParamID>(ctrl->getTag()) == wParam)
-                                            {
-                                                if (auto *menu = dynamic_cast<COptionMenu *>(ctrl))
-                                                {
-                                                    if (auto *entry = menu->getEntry(11))
-                                                    {
-                                                        entry->setTitle(pgCtrl->customWaveName[osc].c_str());
-                                                    }
-                                                    menu->invalid();
-                                                }
-                                            }
+                                            entry->setTitle(pgCtrl->customWaveName[osc].c_str());
                                         }
+                                        menu->invalid();
                                     }
                                 }
-                                std::string fullPath = path;
-                                size_t slash = fullPath.find_last_of("\\/");
-                                std::string base = (slash != std::string::npos) ? fullPath.substr(slash + 1) : fullPath;
-                                size_t dot = base.find_last_of('.');
-                                if (dot != std::string::npos)
-                                    base = base.substr(0, dot);
-                                pgCtrl->currentPresetName = base;
-                                if (loadPresetBtn)
-                                    loadPresetBtn->setLabel(base, true);
                             }
                         }
                     }
+                    std::string fullPath = path;
+                    size_t slash = fullPath.find_last_of("\\/");
+                    std::string base = (slash != std::string::npos) ? fullPath.substr(slash + 1) : fullPath;
+                    size_t dot = base.find_last_of('.');
+                    if (dot != std::string::npos)
+                        base = base.substr(0, dot);
+                    pgCtrl->currentPresetName = base;
+                    if (loadPresetBtn)
+                        loadPresetBtn->setLabel(readablePresetName(base), true);
                 }
             }
         }
     }
+}
+
+void PolyGlideEditor::showPresetMenu()
+{
+    auto *pgCtrl = dynamic_cast<PluginController *>(controller.get());
+    if (!frame || !pgCtrl || !loadPresetBtn)
+        return;
+    auto menu = makeOwned<COptionMenu>();
+    SharedPointer<COptionMenu> groups[std::size(presetGroups)];
+    for (auto &file : presetFiles())
+    {
+        const auto name = file.stem().u8string();
+        auto &group = groups[presetGroup(name)];
+        if (!group)
+            group = makeOwned<COptionMenu>();
+        auto *item = new CCommandMenuItem(CCommandMenuItem::Desc(readablePresetName(name).c_str()));
+        item->setActions([this, path = file.u8string()](CCommandMenuItem *) { loadPresetFile(path); });
+        item->setChecked(name == pgCtrl->currentPresetName);
+        group->addEntry(item);
+    }
+    for (size_t g = 0; g < std::size(presetGroups); ++g)
+        if (groups[g])
+            menu->addEntry(groups[g], presetGroups[g]);
+    if (menu->getNbEntries() > 0)
+        menu->addSeparator();
+    auto *open = new CCommandMenuItem(CCommandMenuItem::Desc("Open file..."));
+    open->setActions([this](CCommandMenuItem *) {
+        if (!frame->doAfterEventProcessing([this] { loadUserPreset(); }))
+            loadUserPreset();
+    });
+    menu->addEntry(open);
+    // Further left than the button, so that the second level fits beside it
+    menu->popup(frame, CPoint(loadPresetBtn->getViewSize().left - 152, loadPresetBtn->getViewSize().bottom + 2));
+}
+
+void PolyGlideEditor::stepPreset(int direction)
+{
+    auto *pgCtrl = dynamic_cast<PluginController *>(controller.get());
+    const auto files = presetFiles();
+    if (files.empty() || !pgCtrl)
+        return;
+    const int count = static_cast<int>(files.size());
+    int at = direction > 0 ? -1 : count;
+    for (int i = 0; i < count; ++i)
+        if (files[static_cast<size_t>(i)].stem().u8string() == pgCtrl->currentPresetName)
+            at = i;
+    loadPresetFile(files[static_cast<size_t>((at + direction + count) % count)].u8string());
 }
 
 void PolyGlideEditor::addSectionBox(CFrame *f, CCoord x, CCoord y, CCoord w, CCoord h, const char *title)

@@ -1,0 +1,20 @@
+PolyGlide-DreamSynth 1.1.0 (fork for Linux and Windows)
+
+Copy the folder "PolyGlide-DreamSynth.vst3" as a whole, with everything in it:
+
+  Linux     to  ~/.vst3
+                (hidden folder in your home folder; create it if it is not there)
+
+  Windows   to  C:\Program Files\Common Files\VST3
+                If the original PolyGlide-DreamSynth.vst3 is there, delete it first.
+                It is a single file with the same name.
+
+Then let your DAW scan for plugins again. The presets are inside the plugin.
+
+Your own presets are kept outside the plugin, so an update does not touch them:
+
+  Linux     ~/.local/share/PolyGlide-DreamSynth/Presets
+  Windows   Documents\PolyGlide-DreamSynth\Presets
+
+Source code: https://github.com/Paderman/PolyGlide-DreamSynth
+Licence: GNU AGPL v3, see LICENSE. Parts by others: see the folder "licenses".

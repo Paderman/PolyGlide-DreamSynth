@@ -7,6 +7,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstring>
+#include <filesystem>
 #include <fstream>
 
 namespace PolyGlide {
@@ -134,7 +135,7 @@ Steinberg::tresult PLUGIN_API PluginController::getParamStringByValue(Steinberg:
 }
 bool PluginController::loadWavetableFromFile(int oscIndex, const std::string& filePath) {
     if (oscIndex < 0 || oscIndex > 1) return false;
-    std::ifstream file(filePath, std::ios::binary);
+    std::ifstream file(std::filesystem::u8path(filePath), std::ios::binary);
     if (!file.is_open()) return false;
 
     char riff[4];

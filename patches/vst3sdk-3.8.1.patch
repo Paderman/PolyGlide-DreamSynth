@@ -1,0 +1,95 @@
+diff --git a/public.sdk/source/vst/vstgui_linux_runloop_support.cpp b/public.sdk/source/vst/vstgui_linux_runloop_support.cpp
+index b199802..8c1aa84 100644
+--- a/public.sdk/source/vst/vstgui_linux_runloop_support.cpp
++++ b/public.sdk/source/vst/vstgui_linux_runloop_support.cpp
+@@ -144,6 +144,10 @@ bool setupVSTGUIRunloop (FUnknown* hostContext)
+ {
+ 	if (auto linuxFactory = VSTGUI::getPlatformFactory ().asLinuxFactory ())
+ 	{
++		// Keep the first one: hosts pass a new context for every instance, and replacing it while
++		// a window is open would lose the timers and event handlers registered there.
++		if (linuxFactory->getRunLoop ())
++			return true;
+ 		if (U::cast<Steinberg::Linux::IRunLoop> (hostContext))
+ 		{
+ 			linuxFactory->setRunLoop (VSTGUI::makeOwned<Steinberg::Linux::RunLoop> (hostContext));
+diff --git a/cmake/modules/SMTG_VstGuiSupport.cmake b/cmake/modules/SMTG_VstGuiSupport.cmake
+index 0c63c1c..1b6c5c7 100644
+--- a/cmake/modules/SMTG_VstGuiSupport.cmake
++++ b/cmake/modules/SMTG_VstGuiSupport.cmake
+@@ -4,7 +4,7 @@
+ macro(smtg_add_vstgui_subdirectory vstgui_SOURCE_DIR)
+     set(VSTGUI_DISABLE_UNITTESTS 1)
+     set(VSTGUI_STANDALONE_EXAMPLES OFF)
+-    set(VSTGUI_STANDALONE ON)
++    set(VSTGUI_STANDALONE OFF)
+     set(VSTGUI_TOOLS OFF)
+ 
+     add_subdirectory(${vstgui_SOURCE_DIR} ${CMAKE_CURRENT_BINARY_DIR}/VSTGUI.build)
+diff --git a/vstgui4/vstgui/lib/platform/linux/x11frame.cpp b/vstgui4/vstgui/lib/platform/linux/x11frame.cpp
+index 78b1111..357efaa 100644
+--- a/vstgui4/vstgui/lib/platform/linux/x11frame.cpp
++++ b/vstgui4/vstgui/lib/platform/linux/x11frame.cpp
+@@ -172,6 +172,7 @@ struct DrawHandler
+ 										   window.getID (), window.getVisual (),
+ 										   window.getSize ().x, window.getSize ().y);
+ 		windowSurface.assign (s);
++		RunLoop::instance ().setDevice (cairo_surface_get_device (s));
+ 		device =
+ 			getPlatformFactory ().asLinuxFactory ()->getCairoGraphicsDeviceFactory ().addDevice (
+ 				cairo_surface_get_device (s));
+diff --git a/vstgui4/vstgui/lib/platform/linux/x11platform.cpp b/vstgui4/vstgui/lib/platform/linux/x11platform.cpp
+index ed820ce..dd3a8c1 100644
+--- a/vstgui4/vstgui/lib/platform/linux/x11platform.cpp
++++ b/vstgui4/vstgui/lib/platform/linux/x11platform.cpp
+@@ -112,6 +112,7 @@ struct RunLoop::Impl : IEventHandler
+ 
+ 	std::atomic<uint32_t> useCount {0};
+ 	xcb_connection_t* xcbConnection {nullptr};
++	cairo_device_t* device {nullptr};
+ 	xcb_cursor_context_t* cursorContext {nullptr};
+ 	xkb_context* xkbContext {nullptr};
+ 	xkb_state* xkbState {nullptr};
+@@ -185,9 +186,23 @@ struct RunLoop::Impl : IEventHandler
+ 				xcb_cursor_context_free (cursorContext);
+ 			}
+ 
++			// The host must stop watching the file descriptor before it is closed, and cairo must
++			// forget the connection: the next one can have the same address.
++			RunLoop::get ()->unregisterEventHandler (this);
++			if (device)
++			{
++				cairo_device_finish (device);
++				cairo_device_destroy (device);
++				device = nullptr;
++			}
+ 			xcb_disconnect (xcbConnection);
++			xcbConnection = nullptr;
++			cursorContext = nullptr;
++			xkbUnprocessedState = xkbState = nullptr;
++			xkbKeymap = nullptr;
++			xkbContext = nullptr;
++			cursors.fill (XCB_CURSOR_NONE);
+ 		}
+-		RunLoop::get ()->unregisterEventHandler (this);
+ 	}
+ 
+ 	template<typename T>
+@@ -421,6 +436,17 @@ void RunLoop::unregisterWindowEventHandler (uint32_t windowId)
+ 	impl->windowEventHandlerMap.erase (it);
+ }
+ 
++//------------------------------------------------------------------------
++void RunLoop::setDevice (cairo_device_t* device)
++{
++	if (impl->device != device)
++	{
++		if (impl->device)
++			cairo_device_destroy (impl->device);
++		impl->device = cairo_device_reference (device);
++	}
++}
++
+ //------------------------------------------------------------------------
+ xcb_connection_t* RunLoop::getXcbConnection () const
+ {

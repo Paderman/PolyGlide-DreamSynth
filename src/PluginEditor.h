@@ -2,6 +2,7 @@
 #include "public.sdk/source/vst/vstguieditor.h"
 #include "vstgui/vstgui.h"
 #include <map>
+#include <string>
 #include <vector>
 
 namespace PolyGlide {
@@ -19,6 +20,9 @@ public:
 
     void saveUserPreset();
     void loadUserPreset();
+    void loadPresetFile(const std::string& path);
+    void showPresetMenu();
+    void stepPreset(int direction);
 
 private:
     void addSectionBox(VSTGUI::CFrame* frame, VSTGUI::CCoord x, VSTGUI::CCoord y, VSTGUI::CCoord w, VSTGUI::CCoord h, const char* title);

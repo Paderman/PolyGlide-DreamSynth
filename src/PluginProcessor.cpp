@@ -10,6 +10,27 @@ PluginProcessor::PluginProcessor() {
     setControllerClass(PluginControllerUID);
     delayBufferL.resize(96000, 0.0f);
     delayBufferR.resize(96000, 0.0f);
+
+    // The state must hold the start values. It was all zero, so a new instance showed
+    // every knob at zero and was silent after saving and reopening a project.
+    auto range = [](double lo, double hi, double plain) { return (plain - lo) / (hi - lo); };
+    auto freq = [](double hz) { return std::log(hz / 20.0) / std::log(1000.0); };
+    const double defaults[] = {
+        range(-60, 6, -4), range(0, 2000, 450), 1,                                        // master, glide
+        1, 1.0 / 11, 0.75, range(-100, 100, -6), 0.15,                                    // osc 1
+        1, 1.0 / 11, 0.70, range(-100, 100, 6), 0.10,                                     // osc 2
+        0, 0.25, 1, 0.04,                                                                 // ring, noise
+        range(-24, 24, 0), range(10, 2000, 250), range(0.1, 20, 4.5), range(0, 100, 8),   // pitch env, LFO
+        1, 0, freq(1800), range(0.5, 9.9, 2.1), range(0, 4, 1.6),                         // filter 1
+        1, 1, freq(2600), range(0.5, 9.9, 1.5), 0,                                        // filter 2
+        0, 0.5, freq(650), range(0.5, 9.9, 1.2), 0,                                       // filter 3
+        range(1, 3000, 220), range(1, 3000, 850), 0.45, range(1, 5000, 900), range(0.1, 20, 1.2), 0.15,   // filter env, LFO
+        range(1, 3000, 180), range(1, 3000, 600), 0.85, range(1, 5000, 850),              // amp env
+        0, 0.25, 0.25                                                                     // drive, delay
+    };
+    static_assert(sizeof(defaults) / sizeof(defaults[0]) == kNumParams, "one start value per parameter");
+    for (int i = 0; i < kNumParams; ++i)
+        applyNormalizedParam(static_cast<Steinberg::Vst::ParamID>(i), defaults[i]);
 }
 
 Steinberg::tresult PLUGIN_API PluginProcessor::initialize(Steinberg::FUnknown* context) {

@@ -1,5 +1,28 @@
-[ReadMe.md](https://github.com/user-attachments/files/36074993/ReadMe.md)
-# PolyGlide-DreamSynth
+# PolyGlide-DreamSynth for Linux and Windows
+
+A fork of [PolyGlide-DreamSynth](https://github.com/Magenta-6/PolyGlide-DreamSynth) by Magenta-6, a free VST3
+synthesizer with polyphonic chord glide. New here: a Linux version, a preset menu with arrows, and all presets
+inside the plugin. [What has changed](CHANGES.md)
+
+![The window with the preset menu](Images/preset-menu.png)
+
+## Download and install
+
+1. Get the ZIP file for your system from [Releases](https://github.com/Paderman/PolyGlide-DreamSynth/releases) and unpack it.
+2. Copy the folder `PolyGlide-DreamSynth.vst3` as a whole
+   - **Linux** to `~/.vst3`
+   - **Windows** to `C:\Program Files\Common Files\VST3`. If the original is there, delete it first:
+     it is a single file with the same name.
+3. Let your DAW scan for plugins again.
+
+Nothing has to be compiled or installed besides. 64-bit Intel/AMD only; Linux from about 2022 on (Ubuntu 22.04,
+Debian 12, Fedora 36 or newer). File dialogs on Linux use `kdialog` or `zenity`, one of which every common desktop has.
+
+Building it yourself: see the first lines of [build.sh](build.sh).
+
+---
+
+# The original description
 
 **Native 64-bit VST3 Synthesizer featuring a Polyphonic Chord Glide & 3-Filter Engine, built with the Steinberg VST3 SDK and VSTGUI for MuLab 10.**
 
@@ -35,18 +58,19 @@ Designed specifically with ambient production, slow-moving chord progressions, a
 
 ## Preset File Format (`.pgpreset`)
 
-* User patches saved and recalled via **`SAVE PRESET`** and **`LOAD PRESET`** use the **`.pgpreset`** format.
+* User patches saved and recalled via **`SAVE PRESET`** and the preset menu use the **`.pgpreset`** format.
 * `.pgpreset` is a compact **binary IEEE-754 32-bit floating-point** parameter dump storing the plugin's state for portable patch recall alongside your DAW project state.
 * Because it is raw binary data (not plain-text JSON or XML), **do not edit `.pgpreset` files in a text editor**.
 
 ---
 
-## Building (Windows / CMake + Ninja)
+## Building
 
-Built with C++17 against the Steinberg VST3 SDK (`SMTG_AddVST3Library`) and VSTGUI, targeting Windows x64 (`PolyGlide-DreamSynth.vst3`) for MuLab 10.
+The original was built with C++17 against the Steinberg VST3 SDK (`SMTG_AddVST3Library`) and VSTGUI, targeting Windows x64 (`PolyGlide-DreamSynth.vst3`) for MuLab 10.
 
 ## License
-This project is licensed under the GNU General Public License v3.0 - see the [LICENSE](LICENSE) file for details.
+This project is licensed under the GNU Affero General Public License v3.0 - see the [LICENSE](LICENSE) file for details.
+Parts by others: see [licenses](licenses).
 
 ## Attribution
 PolyGlide-DreamSynth is made available at no cost. Please credit Magenta6/Google Lyria 3.5 
