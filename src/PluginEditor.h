@@ -33,9 +33,12 @@ private:
     void addRotaryKnob(VSTGUI::CFrame* frame, VSTGUI::CCoord x, VSTGUI::CCoord y, Steinberg::Vst::ParamID tag, const char* label);
     void addVerticalSlider(VSTGUI::CFrame* frame, VSTGUI::CCoord x, VSTGUI::CCoord y, VSTGUI::CCoord h, Steinberg::Vst::ParamID tag, const char* label);
     void addDropdownSlot(VSTGUI::CFrame* frame, VSTGUI::CCoord x, VSTGUI::CCoord y, VSTGUI::CCoord w, Steinberg::Vst::ParamID tag, const char* label);
+    std::string valueText(Steinberg::Vst::ParamID tag, float norm);
     void syncValueBox(Steinberg::Vst::ParamID tag, float norm);
     void setReadmeVisible(bool show);
     void recognisePreset();
+    void changeParameter(Steinberg::Vst::ParamID tag, float value);
+    void resetControl(Steinberg::Vst::ParamID tag, bool showMenu);
     void loadWave(int oscIdx, const std::string &path);
     void savePresetFile(std::string finalPath);
     void openFileDialog(VSTGUI::CNewFileSelector *selector, std::function<void(const std::string &)> chosen);

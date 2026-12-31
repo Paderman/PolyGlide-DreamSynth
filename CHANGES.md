@@ -13,6 +13,8 @@ original keep working.
 - "LOAD FILE" reads WAV, AIFF, FLAC, OGG and MP3. Short files are taken as a single cycle, as before. From a
   longer recording the plugin cuts out one cycle of the note; before, the whole recording was squeezed into
   one cycle, which only gave noise. Recordings of single notes work best.
+- Double click or middle click on a knob or slider sets its default value. Right click offers the default value and the
+  one of the preset.
 - The name of the preset and of loaded waveforms is kept in the project, and a `*` shows that a knob was changed.
 
 **Fixed**

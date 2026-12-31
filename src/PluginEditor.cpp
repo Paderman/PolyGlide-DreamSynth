@@ -168,7 +168,22 @@ namespace PolyGlide
         return files;
     }
 
-    class VectorKnob : public CControl
+    // Double click or middle button: default value. Right button: menu.
+    struct Resettable
+    {
+        std::function<void(bool menu)> onReset;
+
+        bool wantsReset(const CButtonState &buttons) const
+        {
+            const bool menu = buttons.isRightButton();
+            if (!onReset || !(menu || (buttons.getButtonState() & kMButton) || (buttons.isLeftButton() && buttons.isDoubleClick())))
+                return false;
+            onReset(menu);
+            return true;
+        }
+    };
+
+    class VectorKnob : public CControl, public Resettable
     {
     public:
         VectorKnob(const CRect &size, IControlListener *listener, int32_t tag)
@@ -208,6 +223,8 @@ namespace PolyGlide
 
         CMouseEventResult onMouseDown(CPoint &where, const CButtonState &buttons) override
         {
+            if (!isEditing() && wantsReset(buttons))
+                return kMouseDownEventHandledButDontNeedMovedOrUpEvents;
             if (buttons.isLeftButton())
             {
                 lastY = where.y;
@@ -247,7 +264,7 @@ namespace PolyGlide
         CCoord lastY = 0;
     };
 
-    class VectorSlider : public CControl
+    class VectorSlider : public CControl, public Resettable
     {
     public:
         VectorSlider(const CRect &size, IControlListener *listener, int32_t tag)
@@ -280,6 +297,8 @@ namespace PolyGlide
 
         CMouseEventResult onMouseDown(CPoint &where, const CButtonState &buttons) override
         {
+            if (!isEditing() && wantsReset(buttons))
+                return kMouseDownEventHandledButDontNeedMovedOrUpEvents;
             if (buttons.isLeftButton())
             {
                 beginEdit();
@@ -753,27 +772,32 @@ private:
         return Steinberg::kResultOk;
     }
 
+    // The value as shown, with its unit
+    std::string PolyGlideEditor::valueText(Steinberg::Vst::ParamID tag, float norm)
+    {
+        Steinberg::Vst::String128 str128;
+        if (!controller || controller->getParamStringByValue(tag, norm, str128) != Steinberg::kResultOk)
+            return {};
+        char ascii[128] = "";
+        Steinberg::UString(str128, 128).toAscii(ascii, sizeof(ascii));
+        std::string text = ascii;
+        Steinberg::Vst::Parameter *param = controller->getParameterObject(tag);
+        if (param && param->getInfo().units[0] != 0)
+        {
+            Steinberg::UString(const_cast<Steinberg::Vst::TChar *>(param->getInfo().units), 128).toAscii(ascii, sizeof(ascii));
+            text += std::string(" ") + ascii;
+        }
+        return text;
+    }
+
     void PolyGlideEditor::syncValueBox(Steinberg::Vst::ParamID tag, float norm)
     {
         auto it = valueBoxes.find(tag);
-        if (it != valueBoxes.end() && it->second && controller)
+        const auto text = valueText(tag, norm);
+        if (it != valueBoxes.end() && it->second && !text.empty())
         {
-            Steinberg::Vst::String128 str128;
-            if (controller->getParamStringByValue(tag, norm, str128) == Steinberg::kResultOk)
-            {
-                char valText[64] = "";
-                Steinberg::UString(str128, 128).toAscii(valText, sizeof(valText));
-                Steinberg::Vst::Parameter *param = controller->getParameterObject(tag);
-                if (param && param->getInfo().units[0] != 0)
-                {
-                    char unitText[32] = "";
-                    Steinberg::UString(const_cast<Steinberg::Vst::TChar *>(param->getInfo().units), 128).toAscii(unitText, sizeof(unitText));
-                    std::strncat(valText, " ", sizeof(valText) - std::strlen(valText) - 1);
-                    std::strncat(valText, unitText, sizeof(valText) - std::strlen(valText) - 1);
-                }
-                it->second->setText(valText);
-                it->second->invalid();
-            }
+            it->second->setText(text.c_str());
+            it->second->invalid();
         }
     }
 
@@ -1057,6 +1081,41 @@ void PolyGlideEditor::showPresetMenu()
     menu->popup(frame, CPoint(loadPresetBtn->getViewSize().left - 152, loadPresetBtn->getViewSize().bottom + 2));
 }
 
+void PolyGlideEditor::changeParameter(Steinberg::Vst::ParamID tag, float value)
+{
+    controller->beginEdit(tag);
+    controller->setParamNormalized(tag, value);
+    controller->performEdit(tag, value);
+    controller->endEdit(tag);
+    setParamNormalized(tag, value);
+    updatePresetName();
+}
+
+void PolyGlideEditor::resetControl(Steinberg::Vst::ParamID tag, bool showMenu)
+{
+    auto *pgCtrl = dynamic_cast<PluginController *>(controller.get());
+    if (!frame || !pgCtrl || tag >= kNumParams)
+        return;
+    const float standard = pgCtrl->startValues[tag];
+    if (!showMenu)
+    {
+        changeParameter(tag, standard);
+        return;
+    }
+    auto menu = makeOwned<COptionMenu>();
+    auto add = [&](const std::string &title, float value) {
+        auto *item = new CCommandMenuItem(CCommandMenuItem::Desc(menuText(title + ": " + valueText(tag, value)).c_str()));
+        item->setActions([this, tag, value](CCommandMenuItem *) { changeParameter(tag, value); });
+        menu->addEntry(item);
+    };
+    add("Default", standard);
+    if (!pgCtrl->currentPresetName.empty() && pgCtrl->presetValues[tag] >= 0)
+        add(readablePresetName(pgCtrl->currentPresetName), pgCtrl->presetValues[tag]);
+    CPoint where;
+    frame->getCurrentMouseLocation(where);
+    menu->popup(frame, where);
+}
+
 void PolyGlideEditor::stepPreset(int direction)
 {
     auto *pgCtrl = dynamic_cast<PluginController *>(controller.get());
@@ -1120,6 +1179,7 @@ void PolyGlideEditor::addDropdownSlot(CFrame *f, CCoord x, CCoord y, CCoord w, S
 void PolyGlideEditor::addRotaryKnob(CFrame *f, CCoord x, CCoord y, Steinberg::Vst::ParamID tag, const char *label)
 {
     auto *knob = new VectorKnob(CRect(x, y, x + 44, y + 40), this, tag);
+    knob->onReset = [this, tag](bool menu) { resetControl(tag, menu); };
     f->addView(knob);
     controls.push_back(knob);
 
@@ -1143,6 +1203,7 @@ void PolyGlideEditor::addRotaryKnob(CFrame *f, CCoord x, CCoord y, Steinberg::Vs
 void PolyGlideEditor::addVerticalSlider(CFrame *f, CCoord x, CCoord y, CCoord h, Steinberg::Vst::ParamID tag, const char *label)
 {
     auto *slider = new VectorSlider(CRect(x, y, x + 44, y + h), this, tag);
+    slider->onReset = [this, tag](bool menu) { resetControl(tag, menu); };
     f->addView(slider);
     controls.push_back(slider);
 
